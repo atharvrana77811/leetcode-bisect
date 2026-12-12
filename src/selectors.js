@@ -9,6 +9,11 @@ var LC_BISECT_SELECTORS = (() => {
     IGNORED_MODEL_LANGUAGES: ["plaintext"],
     EDITOR_CONTAINER_SELECTOR: ".monaco-editor",
     PROBLEM_SLUG_REGEX: /^\/problems\/([^/]+)/,
+    PROBLEM_TITLE_SELECTOR: (slug) =>
+      slug ? `a[href="/problems/${slug}/"]` : 'a[href^="/problems/"]',
+    PROBLEM_DESCRIPTION_SELECTOR: '[data-track-load="description_content"]',
+    PROBLEM_DESCRIPTION_FALLBACK_SELECTOR: "[data-qd-rendered-description]",
+    SUBMIT_BUTTON_SELECTOR: 'button[data-e2e-locator="console-submit-button"]',
     VERDICT_ENDPOINTS: {
       CHECK_PATH_MARKER: "/submissions/detail/",
       CHECK_PATH_SUFFIX: "/check/",

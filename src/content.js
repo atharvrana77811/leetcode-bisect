@@ -1,6 +1,6 @@
 /**
  * Content script (ISOLATED world) for LeetCode problem pages.
- * M3: Records debounced code-diff snapshots and Run/Submit verdicts to chrome.storage.local.
+ * M4: Adds minimal "Where did I go wrong?" button triggering Gemini timeline analysis on click.
  */
 (() => {
   const SELECTORS =
@@ -12,19 +12,25 @@
     typeof LC_BISECT_SESSION !== "undefined" ? LC_BISECT_SESSION : null;
   const STORAGE =
     typeof LC_BISECT_STORAGE !== "undefined" ? LC_BISECT_STORAGE : null;
+  const ANALYZER =
+    typeof LC_BISECT_ANALYZER !== "undefined" ? LC_BISECT_ANALYZER : null;
 
   console.log("[leetcode-bisect] loaded", window.location.href);
 
-  if (!SELECTORS || !DIFF || !VERDICT || !SESSION || !STORAGE) {
+  if (!SELECTORS || !DIFF || !VERDICT || !SESSION || !STORAGE || !ANALYZER) {
     console.warn("[leetcode-bisect] Missing required modules in ISOLATED world", {
       SELECTORS: !!SELECTORS,
       DIFF: !!DIFF,
       VERDICT: !!VERDICT,
       SESSION: !!SESSION,
       STORAGE: !!STORAGE,
+      ANALYZER: !!ANALYZER,
     });
     return;
   }
+
+  const BUTTON_ID = "lc-bisect-analyze-btn";
+  const PANEL_ID = "lc-bisect-result-panel";
 
   let recorder = null;
   let activeSlug = null;
@@ -141,11 +147,211 @@
     }
 
     if (saved.verdict === "Accepted" && saved.source === "submit") {
-      // Recorder already marked session endedAt/endReason = "accepted".
       console.log("[leetcode-bisect] verdict captured (Accepted -> session ended)", saved);
       recorder = null;
       activeSlug = null;
     }
+  }
+
+  function getOrCreatePanel() {
+    let panel = document.getElementById(PANEL_ID);
+    if (panel) return panel;
+
+    panel = document.createElement("div");
+    panel.id = PANEL_ID;
+    Object.assign(panel.style, {
+      position: "fixed",
+      right: "16px",
+      bottom: "16px",
+      zIndex: "99999",
+      width: "420px",
+      maxWidth: "calc(100vw - 32px)",
+      maxHeight: "60vh",
+      overflowY: "auto",
+      padding: "12px",
+      background: "#1e1e1e",
+      color: "#f0f0f0",
+      border: "1px solid #555",
+      fontFamily: "system-ui, sans-serif",
+      fontSize: "13px",
+      lineHeight: "1.4",
+    });
+    document.body.appendChild(panel);
+    return panel;
+  }
+
+  function renderPanel(contentBuilder) {
+    const panel = getOrCreatePanel();
+    panel.innerHTML = "";
+
+    const header = document.createElement("div");
+    Object.assign(header.style, {
+      display: "flex",
+      justifyContent: "space-between",
+      alignItems: "center",
+      marginBottom: "8px",
+      fontWeight: "600",
+    });
+    const title = document.createElement("span");
+    title.textContent = "LeetCode Bisect";
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.textContent = "Close";
+    closeBtn.onclick = () => panel.remove();
+    header.append(title, closeBtn);
+
+    panel.appendChild(header);
+    contentBuilder(panel);
+  }
+
+  function renderTextLine(parent, label, value) {
+    const p = document.createElement("p");
+    p.style.margin = "6px 0";
+    const strong = document.createElement("strong");
+    strong.textContent = `${label}: `;
+    p.append(strong, document.createTextNode(String(value)));
+    parent.appendChild(p);
+  }
+
+  async function findSessionToAnalyze(slug) {
+    if (recorder) {
+      const active = recorder.getSession();
+      const failing = ANALYZER.findLatestFailingVerdict(active);
+      if (failing) return { session: active, failingVerdict: failing };
+    }
+
+    const stored = await STORAGE.getProblemSessions(slug);
+    for (let i = stored.length - 1; i >= 0; i -= 1) {
+      const failing = ANALYZER.findLatestFailingVerdict(stored[i]);
+      if (failing) return { session: stored[i], failingVerdict: failing };
+    }
+    return null;
+  }
+
+  function readProblemContext(slug) {
+    const titleEl = document.querySelector(SELECTORS.PROBLEM_TITLE_SELECTOR(slug));
+    const descEl =
+      document.querySelector(SELECTORS.PROBLEM_DESCRIPTION_SELECTOR) ||
+      document.querySelector(SELECTORS.PROBLEM_DESCRIPTION_FALLBACK_SELECTOR);
+
+    return {
+      title: titleEl?.textContent?.trim() || slug,
+      statement: descEl?.innerText?.trim() || "",
+    };
+  }
+
+  async function handleAnalyzeClick() {
+    const slug = activeSlug || SELECTORS.extractProblemSlug(window.location.pathname);
+    if (!slug) return;
+
+    renderPanel((panel) => {
+      const msg = document.createElement("p");
+      msg.textContent = "Analyzing timeline...";
+      panel.appendChild(msg);
+    });
+
+    const target = await findSessionToAnalyze(slug);
+    if (!target) {
+      renderPanel((panel) => {
+        const msg = document.createElement("p");
+        msg.textContent = "No failing Run or Submit verdict recorded for this problem yet.";
+        panel.appendChild(msg);
+      });
+      return;
+    }
+
+    const { title, statement } = readProblemContext(slug);
+    const { promptText, validIndices } = ANALYZER.buildAnalysisPrompt({
+      title,
+      statement,
+      session: target.session,
+      failingVerdict: target.failingVerdict,
+    });
+
+    if (validIndices.length === 0) {
+      renderPanel((panel) => {
+        const msg = document.createElement("p");
+        msg.textContent = "No edit snapshots recorded after the initial code yet.";
+        panel.appendChild(msg);
+      });
+      return;
+    }
+
+    let response;
+    try {
+      response = await chrome.runtime.sendMessage({
+        type: "ANALYZE_SESSION",
+        promptText,
+        validIndices,
+      });
+    } catch (err) {
+      renderPanel((panel) => {
+        const msg = document.createElement("p");
+        msg.textContent = `Extension error: ${err.message}`;
+        panel.appendChild(msg);
+      });
+      return;
+    }
+
+    if (!response?.ok) {
+      renderPanel((panel) => {
+        const msg = document.createElement("p");
+        msg.textContent = response?.error || "Analysis failed.";
+        panel.appendChild(msg);
+
+        if (response?.errorCode === "MISSING_API_KEY") {
+          const optsBtn = document.createElement("button");
+          optsBtn.type = "button";
+          optsBtn.textContent = "Open Options";
+          optsBtn.onclick = () => chrome.runtime.sendMessage({ type: "OPEN_OPTIONS" });
+          panel.appendChild(optsBtn);
+        }
+      });
+      return;
+    }
+
+    const r = response.result;
+    console.log("[leetcode-bisect] analysis", r);
+    renderPanel((panel) => {
+      renderTextLine(panel, "First bad snapshot", `#${r.first_bad_snapshot_index}`);
+      renderTextLine(panel, "Confidence", r.confidence);
+      renderTextLine(panel, "Why it is wrong", r.why_it_is_wrong);
+      renderTextLine(panel, "What to do instead", r.what_to_do_instead);
+
+      const pre = document.createElement("pre");
+      pre.style.whiteSpace = "pre-wrap";
+      pre.style.fontSize = "11px";
+      pre.style.marginTop = "8px";
+      pre.textContent = JSON.stringify(r, null, 2);
+      panel.appendChild(pre);
+    });
+  }
+
+  function ensureAnalyzeButton() {
+    if (document.getElementById(BUTTON_ID)) return;
+    const submitBtn = document.querySelector(SELECTORS.SUBMIT_BUTTON_SELECTOR);
+    if (!submitBtn) return;
+
+    // Insert outside Submit's Radix tooltip wrapper so hover tooltips stay separated.
+    const anchor = submitBtn.closest("[data-state]") || submitBtn;
+    const btn = document.createElement("button");
+    btn.id = BUTTON_ID;
+    btn.type = "button";
+    btn.textContent = "Where did I go wrong?";
+    btn.style.marginLeft = "8px";
+    btn.style.padding = "4px 8px";
+    btn.style.cursor = "pointer";
+    btn.addEventListener("click", handleAnalyzeClick);
+
+    anchor.insertAdjacentElement("afterend", btn);
+  }
+
+  function installButtonObserver() {
+    ensureAnalyzeButton();
+    const observer = new MutationObserver(() => {
+      ensureAnalyzeButton();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
   }
 
   function sendInit() {
@@ -201,6 +407,7 @@
 
   syncRoute(window.location.href);
   sendInit();
+  installButtonObserver();
 
   // Console inspection/export helpers (run in LeetCode Bisect context).
   window.__LC_BISECT_GET_CURRENT_SESSION__ = () =>

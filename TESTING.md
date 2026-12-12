@@ -46,3 +46,13 @@
 - [ ] **Time Limit Exceeded:** Submit an infinite loop (e.g. `while (true) {}`) and confirm `[leetcode-bisect] verdict captured` logs `verdict: "Time Limit Exceeded"` with `failingCase.input` (if any `raw verdict payload` logs, paste it so we verify any extra TLE fields).
 - [ ] **Runtime Error:** Submit code that crashes (e.g. `vector<int> v; return v.at(10);` or divide by zero / null deref) and confirm `[leetcode-bisect] verdict captured` logs `verdict: "Runtime Error"` with `failingCase.input` and `failingCase.error`.
 - [ ] **Accepted:** Submit a working solution and confirm `[leetcode-bisect] verdict captured (Accepted -> session ended)` logs and `JSON.parse(await __LC_BISECT_EXPORT_PROBLEM__())` includes `verdicts` and `endReason: "accepted"`.
+
+## M4 — "Where did I go wrong?" Button and Gemini Call
+
+**Pass criteria:** On one recorded wrong submission, clicking the button returns valid JSON (`{ first_bad_snapshot_index, why_it_is_wrong, what_to_do_instead, confidence }`) and a sensible explanation.
+
+- [ ] Refresh **LeetCode Bisect** (`↻`) on `chrome://extensions` (note new `host_permissions` for `generativelanguage.googleapis.com`).
+- [ ] Open extension **Details → Extension options** (or click **Open Options** from the panel) and save your Gemini API key.
+- [ ] Reload a LeetCode problem tab (`F5`) and verify the minimal **`Where did I go wrong?`** button appears next to **Submit**.
+- [ ] Solve with a deliberate bug (or use a recorded failing submission), confirm the failing verdict is captured, and click **`Where did I go wrong?`**.
+- [ ] Confirm the result panel displays valid JSON with `first_bad_snapshot_index`, `why_it_is_wrong`, `what_to_do_instead`, and `confidence`, and that the explanation accurately points to the bad edit.
