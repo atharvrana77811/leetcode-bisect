@@ -375,13 +375,6 @@
       renderTextLine(panel, "Confidence", r.confidence);
       renderTextLine(panel, "Why it is wrong", r.why_it_is_wrong);
       renderTextLine(panel, "What to do instead", r.what_to_do_instead);
-
-      const pre = document.createElement("pre");
-      pre.style.whiteSpace = "pre-wrap";
-      pre.style.fontSize = "11px";
-      pre.style.marginTop = "8px";
-      pre.textContent = JSON.stringify(r, null, 2);
-      panel.appendChild(pre);
     });
   }
 
