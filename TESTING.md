@@ -59,7 +59,7 @@
 
 ## M5 — Evaluation Harness and Accuracy Gate
 
-**Pass criteria:** A labeled set of ≥20 eligible real failing sessions (with stored problem title/statement) scores **≥10/20 hits** (predicted `first_bad_snapshot_index` exact or ±1 vs the hand label), reported separately for the frozen holdout set. **Do not start M6/M7 until this gate passes.**
+**Pass criteria:** A labeled set of ≥20 eligible real failing sessions (with stored problem title/statement) scores **≥10/20 hits** (predicted `first_bad_snapshot_index` exact or ±1 vs the hand label), reported separately for the frozen holdout set, **and beats both no-model baselines** (always-first-snapshot and always-last-snapshot guesses scored the same way — trivial timelines can make ±1 hits easy). **Do not start M6/M7 until this gate passes.**
 
 **Status: WAIVED by user.** The harness/pipeline was verified live on real sessions (context capture, export, dry-run eligibility, verdict fix) and partial collection reached 11 eligible of 22 sessions, but the numeric ≥10/20 gate was not run. The user directed proceeding to M6. This waiver does not change the harness — rerun the steps below anytime to measure the gate retroactively.
 
@@ -72,7 +72,7 @@ Harness: `src/eval.js` (scoring/eligibility) + `scripts/eval.js` (CLI) + `tests/
 - [ ] **Hand-label before running any eval:** create `labels.json` mapping each chosen sessionId to your judged first bad snapshot. Decide the holdout set (≥8 sessions) **before** running: `"<sessionId>": { "firstBadSnapshotIndex": <int>, "holdout": true }`; dev sessions use a plain integer or `"holdout": false`. Do not tune prompts on holdout sessions.
 - [ ] **Dry-run first** (no network, no API key): `node scripts/eval.js --sessions sessions.json --labels labels.json --dry-run` — confirm 20 eligible, 0 excluded/missing (fix the labeled set, not the harness, if not), and inspect `eval-results.json` prompt sizes.
 - [ ] **Smoke live run on 1–2 dev sessions:** `$env:GEMINI_API_KEY="<your key>"` (PowerShell) then `node scripts/eval.js --sessions sessions.json --labels labels.json --limit 2`.
-- [ ] **Full live run:** `node scripts/eval.js --sessions sessions.json --labels labels.json` — confirm the printed gate line: `hitsWithin1 >= 10` out of 20 eligible = **PASS** (dev/holdout breakdown printed separately). `INSUFFICIENT DATA` means <20 eligible labeled sessions; `FAIL` means <10 hits.
+- [ ] **Full live run:** `node scripts/eval.js --sessions sessions.json --labels labels.json` — confirm the printed gate line: `hitsWithin1 >= 10` out of 20 eligible **and** `beatsBaselines=true` (the `baselines (no model): alwaysFirst=... alwaysLast=...` line must both be lower than the model score) = **PASS** (dev/holdout breakdown printed separately). `INSUFFICIENT DATA` means <20 eligible labeled sessions; `FAIL` means <10 hits or not beating a baseline.
 - [ ] If the gate fails: iterate prompt/analyzer changes using **dev sessions only**, then re-run the full set once. Record the final `eval-results.json` summary (hits, exact vs ±1, dev vs holdout) in the commit/PR description before starting M6.
 
 ## M6 — Cartoon Mascot

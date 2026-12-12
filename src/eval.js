@@ -165,6 +165,39 @@ var LC_BISECT_EVAL = (() => {
 
   const SCORED_OUTCOMES = new Set(["exact", "within-1", "miss", "invalid", "error", "no-prediction"]);
 
+  /**
+   * No-model baselines over the same eligible labeled sessions, using the same
+   * valid snapshot indices the model saw. entries: [{ labelIndex, validIndices }]
+   * The tool only counts as beating chance if it beats always-first AND always-last;
+   * on short timelines ±1 makes these baselines deceptively strong.
+   */
+  function scoreBaselines(entries) {
+    const list = Array.isArray(entries) ? entries : [];
+    const summarize = (pick) => {
+      let eligible = 0;
+      let exactHits = 0;
+      let hitsWithin1 = 0;
+      for (const entry of list) {
+        const validIndices = entry?.validIndices;
+        if (!Array.isArray(validIndices) || validIndices.length === 0) continue;
+        if (!Number.isInteger(entry.labelIndex)) continue;
+        eligible += 1;
+        const scored = scorePrediction({
+          predictedIndex: pick(validIndices),
+          labelIndex: entry.labelIndex,
+          validIndices,
+        });
+        if (scored.hitExact) exactHits += 1;
+        if (scored.hitWithin1) hitsWithin1 += 1;
+      }
+      return { eligible, exactHits, hitsWithin1 };
+    };
+    return {
+      alwaysFirst: summarize((validIndices) => validIndices[0]),
+      alwaysLast: summarize((validIndices) => validIndices[validIndices.length - 1]),
+    };
+  }
+
   function summarizeGroup(rows) {
     const summary = {
       eligible: 0,
@@ -193,22 +226,31 @@ var LC_BISECT_EVAL = (() => {
     return summary;
   }
 
-  function summarizeRows(rows) {
+  function summarizeRows(rows, baselines = null) {
     const list = Array.isArray(rows) ? rows : [];
     const all = summarizeGroup(list);
+    const beatsBaselines = baselines
+      ? all.hitsWithin1 > baselines.alwaysFirst.hitsWithin1 &&
+        all.hitsWithin1 > baselines.alwaysLast.hitsWithin1
+      : null;
     const gate = {
       requiredSessions: GATE_MIN_SESSIONS,
       requiredHits: GATE_MIN_HITS,
       eligible: all.eligible,
       hitsWithin1: all.hitsWithin1,
       sufficientData: all.eligible >= GATE_MIN_SESSIONS,
-      passed: all.hitsWithin1 >= GATE_MIN_HITS && all.eligible >= GATE_MIN_SESSIONS,
+      beatsBaselines,
+      passed:
+        all.hitsWithin1 >= GATE_MIN_HITS &&
+        all.eligible >= GATE_MIN_SESSIONS &&
+        (baselines ? beatsBaselines : true),
     };
     return {
       totalRows: list.length,
       ...all,
       dev: summarizeGroup(list.filter((r) => r.holdout !== true)),
       holdout: summarizeGroup(list.filter((r) => r.holdout === true)),
+      baselines: baselines || null,
       gate,
     };
   }
@@ -222,6 +264,7 @@ var LC_BISECT_EVAL = (() => {
     getEligibility,
     scorePrediction,
     scoreSession,
+    scoreBaselines,
     summarizeRows,
   };
 

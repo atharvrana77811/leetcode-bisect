@@ -110,6 +110,7 @@ async function runEval({
   }
 
   const rows = [];
+  const baselineEntries = [];
   for (const label of entries) {
     const session = EVAL.findSessionById(sessions, label.sessionId);
     if (!session) {
@@ -155,6 +156,7 @@ async function runEval({
       session,
       failingVerdict,
     });
+    baselineEntries.push({ labelIndex: label.firstBadSnapshotIndex, validIndices });
 
     if (dryRun) {
       rows.push({
@@ -203,7 +205,8 @@ async function runEval({
     }
   }
 
-  return { rows, summary: EVAL.summarizeRows(rows) };
+  const baselines = EVAL.scoreBaselines(baselineEntries);
+  return { rows, summary: EVAL.summarizeRows(rows, baselines) };
 }
 
 function formatSummary(summary, dryRun) {
@@ -213,8 +216,15 @@ function formatSummary(summary, dryRun) {
     `exact=${summary.exactHits} hitsWithin1=${summary.hitsWithin1} ` +
       `(dev hits=${summary.dev.hitsWithin1}/${summary.dev.eligible}, ` +
       `holdout hits=${summary.holdout.hitsWithin1}/${summary.holdout.eligible})`,
+    ...(summary.baselines
+      ? [
+          `baselines (no model): alwaysFirst=${summary.baselines.alwaysFirst.hitsWithin1}/${summary.baselines.alwaysFirst.eligible} ` +
+            `alwaysLast=${summary.baselines.alwaysLast.hitsWithin1}/${summary.baselines.alwaysLast.eligible} hitsWithin1`,
+        ]
+      : []),
     `gate: ${summary.gate.hitsWithin1}/${summary.gate.requiredHits} hits required, ` +
-      `${summary.gate.eligible}/${summary.gate.requiredSessions} eligible sessions -> ` +
+      `${summary.gate.eligible}/${summary.gate.requiredSessions} eligible sessions` +
+      `${summary.gate.beatsBaselines === null ? "" : `, beatsBaselines=${summary.gate.beatsBaselines}`} -> ` +
       (dryRun
         ? "dry-run (not scored)"
         : summary.gate.passed

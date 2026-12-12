@@ -152,6 +152,38 @@ test("summarizeRows applies the >=10/20 gate and reports dev/holdout separately"
   assert.equal(failing.gate.passed, false);
 });
 
+test("scoreBaselines scores always-first and always-last with the same ±1 rule", () => {
+  const baselines = EVAL.scoreBaselines([
+    { labelIndex: 0, validIndices: [0, 1, 2, 3] },
+    { labelIndex: 3, validIndices: [0, 1, 2, 3] },
+    { labelIndex: 1, validIndices: [0, 1, 2] },
+    { labelIndex: 2, validIndices: [] },
+  ]);
+  assert.deepEqual(baselines.alwaysFirst, { eligible: 3, exactHits: 1, hitsWithin1: 2 });
+  assert.deepEqual(baselines.alwaysLast, { eligible: 3, exactHits: 1, hitsWithin1: 2 });
+});
+
+test("gate requires beating both baselines when baselines are supplied", () => {
+  const rows = [];
+  for (let i = 0; i < 20; i += 1) {
+    const hit = i < 10;
+    rows.push({ outcome: hit ? "exact" : "miss", hitWithin1: hit, holdout: false });
+  }
+  const tiedWithFirst = EVAL.summarizeRows(rows, {
+    alwaysFirst: { eligible: 20, exactHits: 0, hitsWithin1: 10 },
+    alwaysLast: { eligible: 20, exactHits: 0, hitsWithin1: 3 },
+  });
+  assert.equal(tiedWithFirst.gate.beatsBaselines, false);
+  assert.equal(tiedWithFirst.gate.passed, false);
+
+  const beatsBoth = EVAL.summarizeRows(rows, {
+    alwaysFirst: { eligible: 20, exactHits: 0, hitsWithin1: 9 },
+    alwaysLast: { eligible: 20, exactHits: 0, hitsWithin1: 9 },
+  });
+  assert.equal(beatsBoth.gate.beatsBaselines, true);
+  assert.equal(beatsBoth.gate.passed, true);
+});
+
 test("parseArgs defaults and validation", () => {
   const args = parseArgs(["--dry-run", "--limit", "3"]);
   assert.equal(args.dryRun, true);
@@ -181,6 +213,10 @@ test("runEval dry-run scores nothing but reports eligibility, exclusions, and mi
   assert.equal(summary.dryRun, 1);
   assert.equal(summary.excluded, 1);
   assert.equal(summary.missing, 1);
+  // Dry-run still scores no-model baselines for the one eligible session (label 1,
+  // valid [0,1,2]): both always-first (0) and always-last (2) are within +/-1.
+  assert.deepEqual(summary.baselines.alwaysFirst, { eligible: 1, exactHits: 0, hitsWithin1: 1 });
+  assert.deepEqual(summary.baselines.alwaysLast, { eligible: 1, exactHits: 0, hitsWithin1: 1 });
 });
 
 function geminiResponse(text) {
