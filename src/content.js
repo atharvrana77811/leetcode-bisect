@@ -34,6 +34,7 @@
 
   let recorder = null;
   let activeSlug = null;
+  let contextCaptureTimer = null;
 
   function persistSession(session, snapshot, verdict) {
     STORAGE.upsertSession(session)
@@ -77,10 +78,52 @@
       problemSlug: slug,
       sessionId: recorder.getSession().id,
     });
+    scheduleProblemContextCapture(slug);
+  }
+
+  function clearContextCaptureRetry() {
+    if (contextCaptureTimer !== null) {
+      clearTimeout(contextCaptureTimer);
+      contextCaptureTimer = null;
+    }
+  }
+
+  // Returns true when both fields are captured (or there is no live session to capture onto).
+  function tryCaptureProblemContext(slug) {
+    if (!recorder || activeSlug !== slug) return true;
+    const before = recorder.getSession();
+    if (before.problemTitle && before.problemStatement) return true;
+
+    const changed = recorder.setProblemContext(readProblemContext(slug));
+    if (changed) {
+      const after = recorder.getSession();
+      console.log("[leetcode-bisect] problem context captured", {
+        problemSlug: slug,
+        hasTitle: !!after.problemTitle,
+        statementLength: after.problemStatement ? after.problemStatement.length : 0,
+      });
+    }
+    const current = recorder.getSession();
+    return !!(current.problemTitle && current.problemStatement);
+  }
+
+  // Description/title may mount after the session starts; retry briefly, then stop.
+  function scheduleProblemContextCapture(slug) {
+    clearContextCaptureRetry();
+    let attempts = 0;
+    const attempt = () => {
+      contextCaptureTimer = null;
+      if (tryCaptureProblemContext(slug)) return;
+      attempts += 1;
+      if (attempts >= 10) return;
+      contextCaptureTimer = setTimeout(attempt, 1000);
+    };
+    attempt();
   }
 
   function endCurrentSession(reason) {
     if (!recorder) return;
+    clearContextCaptureRetry();
     const ended = recorder.endSession(reason);
     recorder = null;
     activeSlug = null;
@@ -235,7 +278,9 @@
       document.querySelector(SELECTORS.PROBLEM_DESCRIPTION_FALLBACK_SELECTOR);
 
     return {
-      title: titleEl?.textContent?.trim() || slug,
+      // Null (not slug) when unmounted so the session setter's first-wins rule
+      // is not blocked by a placeholder before the real title mounts.
+      title: titleEl?.textContent?.trim() || null,
       statement: descEl?.innerText?.trim() || "",
     };
   }
@@ -250,6 +295,7 @@
       panel.appendChild(msg);
     });
 
+    tryCaptureProblemContext(slug);
     const target = await findSessionToAnalyze(slug);
     if (!target) {
       renderPanel((panel) => {
@@ -260,10 +306,11 @@
       return;
     }
 
-    const { title, statement } = readProblemContext(slug);
+    const domContext = readProblemContext(slug);
     const { promptText, validIndices } = ANALYZER.buildAnalysisPrompt({
-      title,
-      statement,
+      // DOM may be unmounted on /submissions/.../; fall back to context stored on the session.
+      title: domContext.title || target.session.problemTitle || slug,
+      statement: domContext.statement || target.session.problemStatement || "",
       session: target.session,
       failingVerdict: target.failingVerdict,
     });

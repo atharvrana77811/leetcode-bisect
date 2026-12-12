@@ -5,6 +5,20 @@
 var LC_BISECT_SESSION = (() => {
   const DEFAULT_DEBOUNCE_MS = 2000;
   const DEFAULT_MAX_SNAPSHOTS = 200;
+  // Matches analyzer prompt trim; keeps stored statement within per-problem byte cap.
+  const MAX_STORED_STATEMENT_CHARS = 3000;
+
+  function normalizeTitle(value) {
+    if (typeof value !== "string") return null;
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+
+  function normalizeStatement(value) {
+    if (typeof value !== "string") return null;
+    const trimmed = value.trim().slice(0, MAX_STORED_STATEMENT_CHARS);
+    return trimmed.length > 0 ? trimmed : null;
+  }
 
   function makeSessionId(nowMs, randomFn) {
     const rand = Math.floor((randomFn ? randomFn() : Math.random()) * 0xffffff)
@@ -24,6 +38,8 @@ var LC_BISECT_SESSION = (() => {
     return {
       id: session.id,
       problemSlug: session.problemSlug,
+      problemTitle: session.problemTitle ?? null,
+      problemStatement: session.problemStatement ?? null,
       language: session.language,
       startedAt: session.startedAt,
       endedAt: session.endedAt,
@@ -40,6 +56,8 @@ var LC_BISECT_SESSION = (() => {
   function createSessionRecorder(options) {
     const {
       problemSlug,
+      problemTitle = null,
+      problemStatement = null,
       language = null,
       diffLib = typeof LC_BISECT_DIFF !== "undefined" ? LC_BISECT_DIFF : null,
       debounceMs = DEFAULT_DEBOUNCE_MS,
@@ -61,6 +79,8 @@ var LC_BISECT_SESSION = (() => {
     const session = {
       id: makeSessionId(now(), random),
       problemSlug,
+      problemTitle: normalizeTitle(problemTitle),
+      problemStatement: normalizeStatement(problemStatement),
       language,
       startedAt: now(),
       endedAt: null,
@@ -196,6 +216,33 @@ var LC_BISECT_SESSION = (() => {
       return savedVerdict;
     }
 
+    // First non-empty capture wins per field; later captures only fill empty fields.
+    // This survives SPA navigation to /submissions/.../ where description unmounts.
+    function setProblemContext(context) {
+      if (session.endedAt !== null || !context || typeof context !== "object") return false;
+
+      let changed = false;
+      if (!session.problemTitle) {
+        const title = normalizeTitle(context.title ?? context.problemTitle);
+        if (title) {
+          session.problemTitle = title;
+          changed = true;
+        }
+      }
+      if (!session.problemStatement) {
+        const statement = normalizeStatement(
+          context.statement ?? context.problemStatement
+        );
+        if (statement) {
+          session.problemStatement = statement;
+          changed = true;
+        }
+      }
+
+      if (changed && onSessionUpdate) onSessionUpdate(cloneSession(session), null, null);
+      return changed;
+    }
+
     function getSession() {
       return cloneSession(session);
     }
@@ -204,6 +251,7 @@ var LC_BISECT_SESSION = (() => {
       handleCodeUpdate,
       flush,
       recordVerdict,
+      setProblemContext,
       endSession,
       getSession,
     };
@@ -216,6 +264,7 @@ var LC_BISECT_SESSION = (() => {
   const api = {
     DEFAULT_DEBOUNCE_MS,
     DEFAULT_MAX_SNAPSHOTS,
+    MAX_STORED_STATEMENT_CHARS,
     createSessionRecorder,
     exportSessionJson,
   };

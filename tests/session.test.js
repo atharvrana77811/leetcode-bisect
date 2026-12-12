@@ -1,7 +1,11 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const diffLib = require("../src/diff.js");
-const { createSessionRecorder, exportSessionJson } = require("../src/session.js");
+const {
+  createSessionRecorder,
+  exportSessionJson,
+  MAX_STORED_STATEMENT_CHARS,
+} = require("../src/session.js");
 
 function createFakeClock() {
   let time = 1000;
@@ -135,6 +139,86 @@ test("endSession flushes pending edits and exportSessionJson serializes cleanly"
   const parsed = JSON.parse(exportSessionJson(finalSession));
   assert.equal(parsed.problemSlug, "merge-two-sorted-lists");
   assert.equal(parsed.snapshots.length, 1);
+});
+
+test("problem context defaults to null and setProblemContext is first-wins per field", () => {
+  const clock = createFakeClock();
+  const updates = [];
+  const rec = createSessionRecorder({
+    problemSlug: "two-sum",
+    diffLib,
+    now: clock.now,
+    scheduleTimer: clock.scheduleTimer,
+    clearTimer: clock.clearTimer,
+    onSessionUpdate: (s, snap, verdict) => updates.push({ s, snap, verdict }),
+  });
+
+  assert.equal(rec.getSession().problemTitle, null);
+  assert.equal(rec.getSession().problemStatement, null);
+
+  // Empty / whitespace / non-string captures are ignored and do not persist.
+  assert.equal(rec.setProblemContext({ title: "  ", statement: "" }), false);
+  assert.equal(rec.setProblemContext({ title: null, statement: 42 }), false);
+  assert.equal(rec.setProblemContext(null), false);
+  assert.equal(updates.length, 0);
+
+  assert.equal(
+    rec.setProblemContext({ title: " 1. Two Sum ", statement: "Given an array..." }),
+    true
+  );
+  let session = rec.getSession();
+  assert.equal(session.problemTitle, "1. Two Sum");
+  assert.equal(session.problemStatement, "Given an array...");
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].snap, null);
+  assert.equal(updates[0].s.problemTitle, "1. Two Sum");
+
+  // First non-empty capture wins; a later capture cannot overwrite either field.
+  assert.equal(
+    rec.setProblemContext({ title: "Other Title", statement: "Other statement" }),
+    false
+  );
+  session = rec.getSession();
+  assert.equal(session.problemTitle, "1. Two Sum");
+  assert.equal(session.problemStatement, "Given an array...");
+  assert.equal(updates.length, 1);
+});
+
+test("setProblemContext fills fields independently and truncates stored statement", () => {
+  const clock = createFakeClock();
+  const rec = createSessionRecorder({
+    problemSlug: "two-sum",
+    problemTitle: "1. Two Sum",
+    problemStatement: `  ${"x".repeat(MAX_STORED_STATEMENT_CHARS + 500)}  `,
+    diffLib,
+    now: clock.now,
+    scheduleTimer: clock.scheduleTimer,
+    clearTimer: clock.clearTimer,
+  });
+
+  const session = rec.getSession();
+  assert.equal(session.problemTitle, "1. Two Sum");
+  assert.equal(session.problemStatement.length, MAX_STORED_STATEMENT_CHARS);
+
+  // Statement already-filled is kept; title was given at creation, nothing changes.
+  assert.equal(rec.setProblemContext({ title: "2. Other", statement: "short" }), false);
+  assert.equal(rec.getSession().problemStatement.length, MAX_STORED_STATEMENT_CHARS);
+
+  // Ended sessions no longer accept context.
+  const rec2 = createSessionRecorder({
+    problemSlug: "valid-parentheses",
+    diffLib,
+    now: clock.now,
+    scheduleTimer: clock.scheduleTimer,
+    clearTimer: clock.clearTimer,
+  });
+  rec2.endSession("leave");
+  assert.equal(rec2.setProblemContext({ title: "T", statement: "S" }), false);
+  assert.equal(rec2.getSession().problemTitle, null);
+
+  const parsed = JSON.parse(exportSessionJson(rec2.getSession()));
+  assert.equal(parsed.problemTitle, null);
+  assert.equal(parsed.problemStatement, null);
 });
 
 test("recordVerdict flushes pending edits, attaches snapshotIndex, and ends only on Accepted submit", () => {
