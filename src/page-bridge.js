@@ -155,10 +155,109 @@
     window.addEventListener("popstate", notifyIfChanged);
   }
 
+  const seenCheckIds = new Set();
+  const submissionSourceById = new Map();
+  let lastTriggerSource = "unknown";
+
+  function extractCheckId(url) {
+    const match = url.match(/\/submissions\/detail\/([^/]+)\//);
+    return match ? match[1] : null;
+  }
+
+  function isCheckUrl(url) {
+    const endpoints = config?.VERDICT_ENDPOINTS;
+    if (!endpoints || typeof url !== "string") return false;
+    return (
+      url.includes(endpoints.CHECK_PATH_MARKER) &&
+      url.includes(endpoints.CHECK_PATH_SUFFIX)
+    );
+  }
+
+  function installFetchHook() {
+    if (window.__LC_BISECT_FETCH_HOOKED__ || typeof window.fetch !== "function") return;
+    window.__LC_BISECT_FETCH_HOOKED__ = true;
+
+    const origFetch = window.fetch;
+    window.fetch = async function (...args) {
+      const response = await origFetch.apply(this, args);
+      try {
+        const url = typeof args[0] === "string" ? args[0] : args[0]?.url || "";
+        const endpoints = config?.VERDICT_ENDPOINTS;
+        if (!endpoints || !url) return response;
+
+        if (url.includes(endpoints.SUBMIT_PATH_MARKER)) {
+          lastTriggerSource = "submit";
+          if (response.ok) {
+            response
+              .clone()
+              .json()
+              .then((data) => {
+                if (data?.submission_id !== undefined) {
+                  submissionSourceById.set(String(data.submission_id), "submit");
+                }
+              })
+              .catch(() => {});
+          }
+        } else if (url.includes(endpoints.RUN_PATH_MARKER)) {
+          lastTriggerSource = "run";
+          if (response.ok) {
+            response
+              .clone()
+              .json()
+              .then((data) => {
+                if (data?.interpret_id !== undefined) {
+                  submissionSourceById.set(String(data.interpret_id), "run");
+                }
+              })
+              .catch(() => {});
+          }
+        } else if (isCheckUrl(url) && response.ok) {
+          response
+            .clone()
+            .json()
+            .then((payload) => {
+              if (!payload || (payload.finished !== true && payload.state !== "SUCCESS")) {
+                return;
+              }
+              const checkId =
+                payload.submission_id !== undefined && payload.submission_id !== null
+                  ? String(payload.submission_id)
+                  : extractCheckId(url);
+              const dedupeKey = checkId ? `${checkId}:${payload.status_code ?? ""}` : url;
+              if (seenCheckIds.has(dedupeKey)) return;
+              seenCheckIds.add(dedupeKey);
+
+              const sourceType =
+                (checkId && submissionSourceById.get(checkId)) ||
+                (checkId && checkId.startsWith("runcode_") ? "run" : lastTriggerSource);
+
+              window.postMessage(
+                {
+                  source: config.MESSAGE_SOURCE_PAGE,
+                  type: "VERDICT_EVENT",
+                  url: window.location.href,
+                  checkUrl: url,
+                  checkId,
+                  sourceType,
+                  payload,
+                },
+                window.location.origin
+              );
+            })
+            .catch(() => {});
+        }
+      } catch {
+        // Never disrupt LeetCode's own fetch pipeline.
+      }
+      return response;
+    };
+  }
+
   function startWatching() {
     if (started) return;
     started = true;
     installHistoryHooks();
+    installFetchHook();
 
     // Monaco mounts asynchronously after document_idle; poll briefly until ready.
     const MAX_POLLS = 80;

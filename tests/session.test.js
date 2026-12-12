@@ -136,3 +136,43 @@ test("endSession flushes pending edits and exportSessionJson serializes cleanly"
   assert.equal(parsed.problemSlug, "merge-two-sorted-lists");
   assert.equal(parsed.snapshots.length, 1);
 });
+
+test("recordVerdict flushes pending edits, attaches snapshotIndex, and ends only on Accepted submit", () => {
+  const clock = createFakeClock();
+  const updates = [];
+  const rec = createSessionRecorder({
+    problemSlug: "3sum-closest",
+    diffLib,
+    now: clock.now,
+    scheduleTimer: clock.scheduleTimer,
+    clearTimer: clock.clearTimer,
+    onSessionUpdate: (s, snap, verdict) => updates.push({ s, snap, verdict }),
+  });
+
+  rec.handleCodeUpdate("int solve() { return 0; }", "cpp", "init");
+  // User edits and clicks Run/Submit within 500ms (before 2s debounce expires).
+  rec.handleCodeUpdate("int solve() { return -4; }", "cpp", "change");
+  clock.advanceBy(500);
+
+  const wa = rec.recordVerdict({
+    verdict: "Wrong Answer",
+    source: "submit",
+    failingCase: { input: "1", expectedOutput: "2", actualOutput: "-4", error: null },
+  });
+  assert.equal(wa.snapshotIndex, 0);
+  assert.equal(rec.getSession().endedAt, null);
+  assert.equal(rec.getSession().snapshots.length, 1);
+
+  // Accepted from sample Run keeps session open.
+  const runOk = rec.recordVerdict({ verdict: "Accepted", source: "run", failingCase: null });
+  assert.equal(runOk.snapshotIndex, 0);
+  assert.equal(rec.getSession().endedAt, null);
+
+  // Accepted from Submit ends the session.
+  rec.handleCodeUpdate("int solve() { return 2; }", "cpp", "change");
+  const subOk = rec.recordVerdict({ verdict: "Accepted", source: "submit", failingCase: null });
+  assert.equal(subOk.snapshotIndex, 1);
+  assert.equal(rec.getSession().endReason, "accepted");
+  assert.ok(rec.getSession().endedAt !== null);
+  assert.equal(rec.getSession().verdicts.length, 3);
+});

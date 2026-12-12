@@ -9,6 +9,16 @@ var LC_BISECT_SELECTORS = (() => {
     IGNORED_MODEL_LANGUAGES: ["plaintext"],
     EDITOR_CONTAINER_SELECTOR: ".monaco-editor",
     PROBLEM_SLUG_REGEX: /^\/problems\/([^/]+)/,
+    VERDICT_ENDPOINTS: {
+      CHECK_PATH_MARKER: "/submissions/detail/",
+      CHECK_PATH_SUFFIX: "/check/",
+      SUBMIT_PATH_MARKER: "/submit/",
+      RUN_PATH_MARKER: "/interpret",
+    },
+    OBSERVED_STATUS_CODES: {
+      10: "Accepted",
+      11: "Wrong Answer",
+    },
   };
 
   function extractProblemSlug(pathname) {

@@ -13,6 +13,13 @@ var LC_BISECT_SESSION = (() => {
     return `sess_${nowMs}_${rand}`;
   }
 
+  function cloneVerdict(v) {
+    return {
+      ...v,
+      failingCase: v.failingCase ? { ...v.failingCase } : null,
+    };
+  }
+
   function cloneSession(session) {
     return {
       id: session.id,
@@ -23,7 +30,7 @@ var LC_BISECT_SESSION = (() => {
       endReason: session.endReason,
       initialCode: session.initialCode,
       snapshots: session.snapshots.map((s) => ({ ...s })),
-      verdicts: session.verdicts.map((v) => ({ ...v })),
+      verdicts: session.verdicts.map(cloneVerdict),
     };
   }
 
@@ -89,7 +96,7 @@ var LC_BISECT_SESSION = (() => {
         session.initialCode = code;
         session.language = lang;
         lastCommittedCode = code;
-        if (onSessionUpdate) onSessionUpdate(cloneSession(session), null);
+        if (onSessionUpdate) onSessionUpdate(cloneSession(session), null, null);
         return null;
       }
 
@@ -120,7 +127,7 @@ var LC_BISECT_SESSION = (() => {
       if (lang) session.language = lang;
       lastCommittedCode = code;
 
-      if (onSessionUpdate) onSessionUpdate(cloneSession(session), { ...snapshot });
+      if (onSessionUpdate) onSessionUpdate(cloneSession(session), { ...snapshot }, null);
       return snapshot;
     }
 
@@ -133,7 +140,7 @@ var LC_BISECT_SESSION = (() => {
         session.initialCode = code;
         session.language = nextLanguage || session.language;
         lastCommittedCode = code;
-        if (onSessionUpdate) onSessionUpdate(cloneSession(session), null);
+        if (onSessionUpdate) onSessionUpdate(cloneSession(session), null, null);
         return;
       }
 
@@ -158,8 +165,35 @@ var LC_BISECT_SESSION = (() => {
       session.endedAt = now();
       session.endReason = endReason;
       const finalSession = cloneSession(session);
-      if (onSessionUpdate) onSessionUpdate(finalSession, null);
+      if (onSessionUpdate) onSessionUpdate(finalSession, null, null);
       return finalSession;
+    }
+
+    function recordVerdict(verdictData) {
+      if (!verdictData || session.endedAt !== null) return null;
+
+      // Flush pending edits so the submitted code has a snapshot before attaching the verdict.
+      commitPending();
+
+      const latestIndex =
+        session.snapshots.length > 0 ? session.snapshots.length - 1 : null;
+      const savedVerdict = cloneVerdict({
+        ...verdictData,
+        snapshotIndex:
+          verdictData.snapshotIndex !== null && verdictData.snapshotIndex !== undefined
+            ? verdictData.snapshotIndex
+            : latestIndex,
+      });
+
+      session.verdicts.push(savedVerdict);
+
+      if (savedVerdict.verdict === "Accepted" && savedVerdict.source === "submit") {
+        endSession("accepted");
+      } else if (onSessionUpdate) {
+        onSessionUpdate(cloneSession(session), null, cloneVerdict(savedVerdict));
+      }
+
+      return savedVerdict;
     }
 
     function getSession() {
@@ -169,6 +203,7 @@ var LC_BISECT_SESSION = (() => {
     return {
       handleCodeUpdate,
       flush,
+      recordVerdict,
       endSession,
       getSession,
     };

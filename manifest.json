@@ -16,6 +16,7 @@
       "js": [
         "src/selectors.js",
         "src/diff.js",
+        "src/verdict.js",
         "src/session.js",
         "src/storage.js",
         "src/content.js"
