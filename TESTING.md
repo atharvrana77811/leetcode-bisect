@@ -22,3 +22,17 @@
   - [ ] **Typing:** Type a few lines in the editor and confirm the latest `[leetcode-bisect] code` log's `code` field matches the editor text character-for-character (including indentation and newlines).
   - [ ] **Pasting:** Paste a multi-line block (e.g., 10+ lines) into the editor and confirm the logged `code`, `length`, and `lines` match the editor exactly.
   - [ ] **Undo:** Press `Ctrl+Z` to undo the paste/typing and confirm the logged `code` reverts to match the editor exactly.
+
+## M2 — Debounced Snapshots, Diffs, and Storage
+
+**Pass criteria:**
+1. All unit tests pass (`node --test`).
+2. After ~10 minutes of real solving, the stored timeline matches what you actually did, and storage stays within the per-problem cap.
+
+- [ ] Run `node --test` in the repo root and confirm all tests in `tests/` pass.
+- [ ] Refresh **LeetCode Bisect** (`↻`) on `chrome://extensions` and reload a LeetCode problem tab (`F5`).
+- [ ] Solve a problem normally for ~10 minutes (typing, pausing >=2s between logical edits, editing and reverting within 2s, switching problems or closing tab).
+- [ ] Open DevTools Console, switch context dropdown (`top ▼`) to **`LeetCode Bisect`**, and run:
+  - `JSON.parse(await __LC_BISECT_EXPORT_PROBLEM__())` — inspect `initialCode` and `snapshots` timestamps/diffs and verify they match your actual edits (no snapshot for starter template load, no empty no-op snapshots, ~2s pause grouping).
+  - `await __LC_BISECT_STORAGE_STATS__()` — confirm `bytesUsed <= capBytes` (`204800`).
+

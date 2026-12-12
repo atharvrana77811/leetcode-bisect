@@ -3,6 +3,7 @@
   "name": "LeetCode Bisect",
   "version": "0.0.1",
   "description": "Passively records LeetCode coding sessions to pinpoint the first edit that introduced a bug.",
+  "permissions": ["storage"],
   "content_scripts": [
     {
       "matches": ["https://leetcode.com/problems/*"],
@@ -12,7 +13,13 @@
     },
     {
       "matches": ["https://leetcode.com/problems/*"],
-      "js": ["src/selectors.js", "src/content.js"],
+      "js": [
+        "src/selectors.js",
+        "src/diff.js",
+        "src/session.js",
+        "src/storage.js",
+        "src/content.js"
+      ],
       "run_at": "document_idle"
     }
   ]

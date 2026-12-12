@@ -1,0 +1,154 @@
+/**
+ * Per-problem session persistence in chrome.storage.local with storage caps.
+ * Supports injectable storageArea for deterministic node:test verification.
+ */
+var LC_BISECT_STORAGE = (() => {
+  const KEY_PREFIX = "lc_bisect_problem:";
+  const DEFAULT_MAX_BYTES_PER_PROBLEM = 200 * 1024;
+  const DEFAULT_MAX_SESSIONS_PER_PROBLEM = 25;
+
+  const writeQueues = new Map();
+
+  function getProblemKey(problemSlug) {
+    return `${KEY_PREFIX}${problemSlug}`;
+  }
+
+  function defaultStorageArea() {
+    if (typeof chrome !== "undefined" && chrome.storage?.local) {
+      return chrome.storage.local;
+    }
+    throw new Error("chrome.storage.local is not available");
+  }
+
+  function estimateBytes(value) {
+    const json = JSON.stringify(value);
+    if (typeof TextEncoder !== "undefined") {
+      return new TextEncoder().encode(json).length;
+    }
+    return json.length;
+  }
+
+  /**
+   * Enforces per-problem session count and byte caps by dropping oldest sessions first,
+   * then trimming oldest snapshots if a single session still exceeds maxBytes.
+   */
+  function enforceProblemCap(
+    sessions,
+    maxBytes = DEFAULT_MAX_BYTES_PER_PROBLEM,
+    maxSessions = DEFAULT_MAX_SESSIONS_PER_PROBLEM
+  ) {
+    const list = Array.isArray(sessions) ? sessions.map((s) => ({ ...s })) : [];
+
+    while (list.length > maxSessions && list.length > 1) {
+      list.shift();
+    }
+
+    while (list.length > 1 && estimateBytes(list) > maxBytes) {
+      list.shift();
+    }
+
+    if (list.length === 1 && estimateBytes(list) > maxBytes) {
+      const only = {
+        ...list[0],
+        snapshots: Array.isArray(list[0].snapshots) ? [...list[0].snapshots] : [],
+      };
+      while (only.snapshots.length > 0 && estimateBytes([only]) > maxBytes) {
+        only.snapshots.shift();
+      }
+      if (estimateBytes([only]) > maxBytes && typeof only.initialCode === "string") {
+        only.initialCode = "";
+      }
+      list[0] = only;
+    }
+
+    return list;
+  }
+
+  function enqueueWrite(key, task) {
+    const prev = writeQueues.get(key) || Promise.resolve();
+    const next = prev.then(task, task);
+    writeQueues.set(
+      key,
+      next.finally(() => {
+        if (writeQueues.get(key) === next) {
+          writeQueues.delete(key);
+        }
+      })
+    );
+    return next;
+  }
+
+  async function getProblemSessions(problemSlug, options = {}) {
+    const storageArea = options.storageArea || defaultStorageArea();
+    const key = getProblemKey(problemSlug);
+    const result = await storageArea.get(key);
+    return Array.isArray(result?.[key]) ? result[key] : [];
+  }
+
+  async function upsertSession(session, options = {}) {
+    const storageArea = options.storageArea || defaultStorageArea();
+    const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES_PER_PROBLEM;
+    const maxSessions = options.maxSessions ?? DEFAULT_MAX_SESSIONS_PER_PROBLEM;
+    const key = getProblemKey(session.problemSlug);
+
+    return enqueueWrite(key, async () => {
+      const existing = await getProblemSessions(session.problemSlug, { storageArea });
+      const idx = existing.findIndex((s) => s.id === session.id);
+      if (idx >= 0) {
+        existing[idx] = session;
+      } else {
+        existing.push(session);
+      }
+
+      const capped = enforceProblemCap(existing, maxBytes, maxSessions);
+      await storageArea.set({ [key]: capped });
+      return capped;
+    });
+  }
+
+  async function getAllProblemSessions(options = {}) {
+    const storageArea = options.storageArea || defaultStorageArea();
+    const all = await storageArea.get(null);
+    const byProblem = {};
+    for (const [key, value] of Object.entries(all || {})) {
+      if (key.startsWith(KEY_PREFIX) && Array.isArray(value)) {
+        byProblem[key.slice(KEY_PREFIX.length)] = value;
+      }
+    }
+    return byProblem;
+  }
+
+  async function getStorageStats(problemSlug, options = {}) {
+    const storageArea = options.storageArea || defaultStorageArea();
+    const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES_PER_PROBLEM;
+    const sessions = await getProblemSessions(problemSlug, { storageArea });
+    return {
+      problemSlug,
+      sessionCount: sessions.length,
+      snapshotCount: sessions.reduce(
+        (sum, s) => sum + (Array.isArray(s.snapshots) ? s.snapshots.length : 0),
+        0
+      ),
+      bytesUsed: estimateBytes(sessions),
+      capBytes: maxBytes,
+    };
+  }
+
+  const api = {
+    KEY_PREFIX,
+    DEFAULT_MAX_BYTES_PER_PROBLEM,
+    DEFAULT_MAX_SESSIONS_PER_PROBLEM,
+    getProblemKey,
+    estimateBytes,
+    enforceProblemCap,
+    getProblemSessions,
+    upsertSession,
+    getAllProblemSessions,
+    getStorageStats,
+  };
+
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = api;
+  }
+  return api;
+})();

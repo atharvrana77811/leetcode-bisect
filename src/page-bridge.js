@@ -126,9 +126,39 @@
     }
   }
 
+  function installHistoryHooks() {
+    let lastUrl = window.location.href;
+    const notifyIfChanged = () => {
+      const nextUrl = window.location.href;
+      if (nextUrl === lastUrl) return;
+      lastUrl = nextUrl;
+      if (config) {
+        window.postMessage(
+          { source: config.MESSAGE_SOURCE_PAGE, type: "URL_CHANGE", url: nextUrl },
+          window.location.origin
+        );
+      }
+      // Re-sync Monaco model after SPA route transitions settle.
+      setTimeout(() => syncModel("url-change"), 200);
+    };
+
+    for (const method of ["pushState", "replaceState"]) {
+      const original = history[method];
+      if (typeof original === "function") {
+        history[method] = function (...args) {
+          const result = original.apply(this, args);
+          notifyIfChanged();
+          return result;
+        };
+      }
+    }
+    window.addEventListener("popstate", notifyIfChanged);
+  }
+
   function startWatching() {
     if (started) return;
     started = true;
+    installHistoryHooks();
 
     // Monaco mounts asynchronously after document_idle; poll briefly until ready.
     const MAX_POLLS = 80;

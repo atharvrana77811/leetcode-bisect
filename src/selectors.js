@@ -8,10 +8,22 @@ var LC_BISECT_SELECTORS = (() => {
     MESSAGE_SOURCE_CONTENT: "leetcode-bisect-content",
     IGNORED_MODEL_LANGUAGES: ["plaintext"],
     EDITOR_CONTAINER_SELECTOR: ".monaco-editor",
+    PROBLEM_SLUG_REGEX: /^\/problems\/([^/]+)/,
+  };
+
+  function extractProblemSlug(pathname) {
+    if (typeof pathname !== "string") return null;
+    const match = pathname.match(SELECTORS.PROBLEM_SLUG_REGEX);
+    return match ? match[1] : null;
+  }
+
+  const api = {
+    ...SELECTORS,
+    extractProblemSlug,
   };
 
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = SELECTORS;
+    module.exports = api;
   }
-  return SELECTORS;
+  return api;
 })();
