@@ -6,21 +6,17 @@
   if (window.__LC_BISECT_PAGE_BRIDGE__) return;
   window.__LC_BISECT_PAGE_BRIDGE__ = true;
 
-  const SELECTORS = globalThis.LC_BISECT_SELECTORS || window.LC_BISECT_SELECTORS;
-  if (!SELECTORS) {
-    console.warn("[leetcode-bisect] Missing LC_BISECT_SELECTORS in MAIN world");
-    return;
-  }
-
+  let config = null;
+  let started = false;
   let activeModel = null;
   let activeContentSub = null;
   let activeLangSub = null;
   let globalHooksInstalled = false;
 
   function isCandidateModel(model) {
-    if (!model || typeof model.getValue !== "function") return false;
+    if (!model || typeof model.getValue !== "function" || !config) return false;
     const lang = model.getLanguageId?.() ?? "";
-    return !SELECTORS.IGNORED_MODEL_LANGUAGES.includes(lang);
+    return !config.IGNORED_MODEL_LANGUAGES.includes(lang);
   }
 
   function pickSolutionModel() {
@@ -47,10 +43,10 @@
   }
 
   function postCodeState(model, reason) {
-    if (!model) return;
+    if (!model || !config) return;
     window.postMessage(
       {
-        source: SELECTORS.MESSAGE_SOURCE_PAGE,
+        source: config.MESSAGE_SOURCE_PAGE,
         type: "CODE_STATE",
         reason,
         code: model.getValue(),
@@ -130,12 +126,40 @@
     }
   }
 
+  function startWatching() {
+    if (started) return;
+    started = true;
+
+    // Monaco mounts asynchronously after document_idle; poll briefly until ready.
+    const MAX_POLLS = 80;
+    let polls = 0;
+    const pollTimer = setInterval(() => {
+      polls += 1;
+      if (window.monaco?.editor) {
+        installMonacoHooks();
+        if (syncModel("init")) {
+          clearInterval(pollTimer);
+          return;
+        }
+      }
+      if (polls >= MAX_POLLS) {
+        clearInterval(pollTimer);
+      }
+    }, 250);
+  }
+
   window.addEventListener("message", (event) => {
     if (event.source !== window || event.origin !== window.location.origin) return;
     const data = event.data;
-    if (!data || data.source !== SELECTORS.MESSAGE_SOURCE_CONTENT) return;
+    if (!data) return;
 
-    if (data.type === "READ_CODE") {
+    if (data.type === "LC_BISECT_INIT" && data.config) {
+      config = data.config;
+      startWatching();
+      return;
+    }
+
+    if (config && data.source === config.MESSAGE_SOURCE_CONTENT && data.type === "READ_CODE") {
       const prevModel = activeModel;
       syncModel("on-demand");
       if (activeModel && activeModel === prevModel) {
@@ -144,20 +168,5 @@
     }
   });
 
-  // Monaco mounts asynchronously after document_idle; poll briefly until ready.
-  const MAX_POLLS = 80;
-  let polls = 0;
-  const pollTimer = setInterval(() => {
-    polls += 1;
-    if (window.monaco?.editor) {
-      installMonacoHooks();
-      if (syncModel("init")) {
-        clearInterval(pollTimer);
-        return;
-      }
-    }
-    if (polls >= MAX_POLLS) {
-      clearInterval(pollTimer);
-    }
-  }, 250);
+  window.postMessage({ type: "LC_BISECT_BRIDGE_READY" }, window.location.origin);
 })();

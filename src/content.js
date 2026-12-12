@@ -3,7 +3,8 @@
  * M1: Receives live editor reads from page-bridge.js and logs exact read state.
  */
 (() => {
-  const SELECTORS = globalThis.LC_BISECT_SELECTORS || window.LC_BISECT_SELECTORS;
+  const SELECTORS =
+    typeof LC_BISECT_SELECTORS !== "undefined" ? LC_BISECT_SELECTORS : null;
   console.log("[leetcode-bisect] loaded", window.location.href);
 
   if (!SELECTORS) {
@@ -13,10 +14,24 @@
 
   let latestCodeState = null;
 
+  function sendInit() {
+    window.postMessage(
+      { type: "LC_BISECT_INIT", config: SELECTORS },
+      window.location.origin
+    );
+  }
+
   window.addEventListener("message", (event) => {
     if (event.source !== window || event.origin !== window.location.origin) return;
     const data = event.data;
-    if (!data || data.source !== SELECTORS.MESSAGE_SOURCE_PAGE) return;
+    if (!data) return;
+
+    if (data.type === "LC_BISECT_BRIDGE_READY") {
+      sendInit();
+      return;
+    }
+
+    if (data.source !== SELECTORS.MESSAGE_SOURCE_PAGE) return;
 
     if (data.type === "CODE_STATE") {
       latestCodeState = {
@@ -37,11 +52,7 @@
     }
   });
 
-  // Request current code in case page-bridge.js posted init before content.js attached its listener.
-  window.postMessage(
-    { source: SELECTORS.MESSAGE_SOURCE_CONTENT, type: "READ_CODE" },
-    window.location.origin
-  );
+  sendInit();
 
   // Expose a read helper on window in the extension console context for manual M1 checks.
   window.__LC_BISECT_GET_LATEST_CODE__ = () => latestCodeState;
