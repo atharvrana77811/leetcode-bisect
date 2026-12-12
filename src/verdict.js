@@ -74,7 +74,22 @@ var LC_BISECT_VERDICT = (() => {
     if (!payload || typeof payload !== "object") return null;
     if (payload.finished !== true && payload.state !== "SUCCESS") return null;
 
-    const verdict = resolveVerdictName(payload);
+    let verdict = resolveVerdictName(payload);
+    const totalCorrect = payload.total_correct ?? null;
+    const totalTestcases = payload.total_testcases ?? null;
+    // Verified live on Run checks: LeetCode reports status_msg "Accepted"
+    // (execution finished) even when total_correct < total_testcases and the
+    // UI shows Wrong Answer. Totals are authoritative over status_msg here.
+    if (
+      verdict === "Accepted" &&
+      typeof totalCorrect === "number" &&
+      typeof totalTestcases === "number" &&
+      Number.isFinite(totalCorrect) &&
+      Number.isFinite(totalTestcases) &&
+      totalCorrect < totalTestcases
+    ) {
+      verdict = "Wrong Answer";
+    }
     const isAccepted = verdict === "Accepted";
     const now = typeof context.now === "function" ? context.now : () => Date.now();
 
@@ -88,8 +103,8 @@ var LC_BISECT_VERDICT = (() => {
           : context.checkId ?? null,
       language: payload.pretty_lang || payload.lang || null,
       timestamp: now(),
-      totalCorrect: payload.total_correct ?? null,
-      totalTestcases: payload.total_testcases ?? null,
+      totalCorrect,
+      totalTestcases,
       runtime: payload.status_runtime ?? null,
       snapshotIndex: context.snapshotIndex ?? null,
       failingCase: isAccepted ? null : extractFailingCase(payload),

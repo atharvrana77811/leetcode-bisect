@@ -93,3 +93,56 @@ test("extracts runtime_error / compile_error and array outputs when present", ()
   assert.equal(run.failingCase.actualOutput, "[0,1]");
   assert.equal(run.failingCase.expectedOutput, "[1,0]");
 });
+
+test("Run payloads with status Accepted but total_correct < total_testcases are Wrong Answer", () => {
+  // Observed live (3sum-closest Run): UI showed Wrong Answer with 1/2 cases
+  // passing, while the check payload reported status_code 10 / "Accepted".
+  const payload = {
+    status_code: 10,
+    status_msg: "Accepted",
+    state: "SUCCESS",
+    finished: true,
+    status_runtime: "0 ms",
+    total_correct: 1,
+    total_testcases: 2,
+    last_testcase: "[-1,2,1,-4]\n1",
+    code_answer: ["-4"],
+    expected_code_answer: ["2"],
+  };
+
+  const res = normalizeVerdict(payload, { source: "run", checkId: "runcode_1797115423" });
+  assert.equal(res.verdict, "Wrong Answer");
+  assert.equal(res.statusCode, 10);
+  assert.equal(res.totalCorrect, 1);
+  assert.equal(res.totalTestcases, 2);
+  assert.deepEqual(res.failingCase, {
+    input: "[-1,2,1,-4]\n1",
+    expectedOutput: "2",
+    actualOutput: "-4",
+    stdOutput: "",
+    error: null,
+  });
+});
+
+test("Accepted verdict is kept when totals are equal or absent", () => {
+  const equalTotals = normalizeVerdict(
+    {
+      status_code: 10,
+      status_msg: "Accepted",
+      state: "SUCCESS",
+      finished: true,
+      total_correct: 2,
+      total_testcases: 2,
+    },
+    { source: "run", checkId: "runcode_eq" }
+  );
+  assert.equal(equalTotals.verdict, "Accepted");
+  assert.equal(equalTotals.failingCase, null);
+
+  const noTotals = normalizeVerdict(
+    { status_code: 10, status_msg: "Accepted", state: "SUCCESS", finished: true },
+    { source: "run", checkId: "runcode_none" }
+  );
+  assert.equal(noTotals.verdict, "Accepted");
+  assert.equal(noTotals.totalCorrect, null);
+});
