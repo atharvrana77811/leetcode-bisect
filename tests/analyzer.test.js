@@ -8,7 +8,7 @@ const {
   parseAndValidateAnalysis,
 } = require("../src/analyzer.js");
 
-test("selectMeaningfulSnapshots filters empty diffs, caps count, and preserves original indices", () => {
+test("selectMeaningfulSnapshots filters empty diffs, caps count head+tail, preserves original indices", () => {
   const snapshots = [
     { index: 0, diff: "   ", linesAdded: 0, linesRemoved: 0 },
     { index: 1, diff: "@@ -1 +1 @@\n+a", linesAdded: 1, linesRemoved: 0 },
@@ -16,11 +16,34 @@ test("selectMeaningfulSnapshots filters empty diffs, caps count, and preserves o
     { index: 3, diff: "@@ -1 +1 @@\n+c", linesAdded: 1, linesRemoved: 0 },
   ];
 
+  // Cap 2 keeps earliest + latest (never latest-only, which would hide an early culprit).
   const picked = selectMeaningfulSnapshots(snapshots, 2);
   assert.deepEqual(
     picked.map((s) => s.index),
-    [2, 3]
+    [1, 3]
   );
+
+  const many = Array.from({ length: 30 }, (_, i) => ({
+    index: i,
+    diff: `@@ -1 +1 @@\n+line${i}`,
+    linesAdded: 1,
+    linesRemoved: 0,
+  }));
+  const capped = selectMeaningfulSnapshots(many, 25);
+  assert.equal(capped.length, 25);
+  assert.deepEqual(capped.slice(0, 2).map((s) => s.index), [0, 1]);
+  assert.deepEqual(capped.slice(-2).map((s) => s.index), [28, 29]);
+  assert.ok(!capped.some((s) => s.index === 15), "middle snapshot is the omitted one");
+
+  const { promptText, validIndices } = buildAnalysisPrompt({
+    title: "T",
+    statement: "S",
+    session: { problemSlug: "t", language: "cpp", initialCode: "", snapshots: many, verdicts: [] },
+    failingVerdict: null,
+    maxSnapshots: 4,
+  });
+  assert.deepEqual(validIndices, [0, 1, 28, 29]);
+  assert.match(promptText, /26 middle snapshot\(s\) omitted/);
 });
 
 test("buildAnalysisPrompt includes problem, initialCode, diffs, and failingCase", () => {

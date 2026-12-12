@@ -23,13 +23,22 @@ var LC_BISECT_ANALYZER = (() => {
     ],
   };
 
-  function selectMeaningfulSnapshots(snapshots, maxSnapshots = DEFAULT_MAX_SNAPSHOTS) {
+  function meaningfulSnapshots(snapshots) {
     if (!Array.isArray(snapshots)) return [];
-    const meaningful = snapshots.filter(
+    return snapshots.filter(
       (s) => s && typeof s.diff === "string" && s.diff.trim().length > 0
     );
+  }
+
+  // Cap by keeping BOTH ends (earliest + latest), never latest-only: the first
+  // bad edit is often early, so dropping the head would hide the culprit.
+  function selectMeaningfulSnapshots(snapshots, maxSnapshots = DEFAULT_MAX_SNAPSHOTS) {
+    const meaningful = meaningfulSnapshots(snapshots);
+    if (maxSnapshots <= 0) return [];
     if (meaningful.length <= maxSnapshots) return meaningful;
-    return meaningful.slice(meaningful.length - maxSnapshots);
+    const headCount = Math.ceil(maxSnapshots / 2);
+    const tailCount = maxSnapshots - headCount;
+    return [...meaningful.slice(0, headCount), ...meaningful.slice(meaningful.length - tailCount)];
   }
 
   function findLatestFailingVerdict(session) {
@@ -72,6 +81,8 @@ var LC_BISECT_ANALYZER = (() => {
     maxStatementChars = DEFAULT_MAX_STATEMENT_CHARS,
   }) {
     const selectedSnapshots = selectMeaningfulSnapshots(session?.snapshots, maxSnapshots);
+    const omittedSnapshotCount =
+      meaningfulSnapshots(session?.snapshots).length - selectedSnapshots.length;
     const trimmedStatement = (statement || "").trim().slice(0, maxStatementChars);
 
     const timelineText =
@@ -99,6 +110,11 @@ var LC_BISECT_ANALYZER = (() => {
       "",
       "## Edit Timeline (Chronological Diffs)",
       timelineText,
+      ...(omittedSnapshotCount > 0
+        ? [
+            `(Note: ${omittedSnapshotCount} middle snapshot(s) omitted to fit context; snapshot numbers below are real indices, so gaps are expected.)`,
+          ]
+        : []),
       "",
       "## Failing Submission / Run",
       formatFailingVerdict(failingVerdict),
@@ -205,6 +221,7 @@ var LC_BISECT_ANALYZER = (() => {
     DEFAULT_MODEL,
     DEFAULT_MAX_SNAPSHOTS,
     RESPONSE_JSON_SCHEMA,
+    meaningfulSnapshots,
     selectMeaningfulSnapshots,
     findLatestFailingVerdict,
     buildAnalysisPrompt,
