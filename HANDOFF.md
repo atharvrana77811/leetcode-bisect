@@ -1,17 +1,17 @@
 # LeetCode Bisect — Handoff State
 
-## Current Status (at commit `1ece144`)
+## Current Status (at commit `6c1fd28` + M6 docs)
 - **Repo:** `C:\Users\athar\.gemini\antigravity\scratch\leetcode-bisect`
 - **Stack:** Plain JavaScript (Chrome Manifest V3), zero frameworks, zero bundler, zero backend, `node:test` for unit tests.
-- **Automated tests:** `node --test tests/*.test.js` -> 22/22 passing (`diff`, `session`, `storage`, `verdict`, `analyzer`).
+- **Automated tests:** `node --test tests/*.test.js` -> 36/36 passing (`diff`, `session`, `storage`, `verdict`, `analyzer`, `eval`).
 - **Milestones:**
   - **M0 (Skeleton):** Passed.
   - **M1 (Monaco editor read):** Passed on 3 problems.
   - **M2 (Debounced snapshots, diffs, storage cap):** Passed (`26` snapshots, `8160 / 204800` bytes on `3sum-closest`).
   - **M3 (Verdict capture):** `Wrong Answer` (`11`), `Runtime Error` (`15`), `Compile Error` (`20`), and `Accepted` (`10`) verified live on LeetCode. **One manual check left:** submit `while(true) {}` at the top of a function to confirm `Time Limit Exceeded`.
   - **M4 ("Where did I go wrong?" + Gemini):** Passed! Options page saved Gemini key (`gemini-3.8-flash`), button rendered next to Submit, and clicking it on `3sum-closest` Runtime Error returned valid JSON (`first_bad_snapshot_index: 0`, `confidence: 1`, accurate fix).
-  - **M5 (Accuracy Gate — NEXT):** Not built yet. Plan: capture `problemTitle`/`problemStatement` onto sessions (since LeetCode unmounts description on `/submissions/.../`), add 1-click JSON export in `src/options.html`, build `src/eval.js` + `scripts/eval.js` (`node:test` tested), collect 20 real failing sessions, hand-label `labels.json` before running, keep >=8 holdout sessions, require >=10/20 hits (exact or +/-1).
-  - **M6 (Cartoon) & M7 (README):** Blocked until M5 passes (>=10/20).
+  - **M5 (Accuracy Gate):** Code built and verified live (`03e74ec` context capture, `803b015` options export, `80f079c` eval harness in `src/eval.js` + `scripts/eval.js`, `6c1fd28` Run-verdict fix: Run check payloads say "Accepted" even at 1/2 correct, so totals now override). **Numeric >=10/20 gate NOT run — waived by user** after verifying the pipeline works live on real sessions (partial collection: 22 sessions, 11 eligible). Re-running the gate later only needs 20 labeled eligible sessions + `scripts/eval.js`.
+  - **M6 (Cartoon — IN PROGRESS):** Clickable mascot near Run/Submit (per-problem placement) replacing the text button; click runs the same analysis. **M7 (README):** Last milestone after M6.
 
 ## Verified Live LeetCode & Extension Facts (Do Not Re-Guess)
 - **Extension architecture:**

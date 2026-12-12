@@ -61,6 +61,8 @@
 
 **Pass criteria:** A labeled set of ≥20 eligible real failing sessions (with stored problem title/statement) scores **≥10/20 hits** (predicted `first_bad_snapshot_index` exact or ±1 vs the hand label), reported separately for the frozen holdout set. **Do not start M6/M7 until this gate passes.**
 
+**Status: WAIVED by user.** The harness/pipeline was verified live on real sessions (context capture, export, dry-run eligibility, verdict fix) and partial collection reached 11 eligible of 22 sessions, but the numeric ≥10/20 gate was not run. The user directed proceeding to M6. This waiver does not change the harness — rerun the steps below anytime to measure the gate retroactively.
+
 Harness: `src/eval.js` (scoring/eligibility) + `scripts/eval.js` (CLI) + `tests/eval.test.js`. Export comes from the options page (**Export all sessions (JSON)**).
 
 - [ ] **TLE check (last M3 item):** Submit `while (true) {}` at the top of a function and confirm `[leetcode-bisect] verdict captured` logs `verdict: "Time Limit Exceeded"`. If extra TLE fields appear in `raw verdict payload` logs, paste them for verification before relying on TLE sessions in the labeled set.
@@ -72,3 +74,14 @@ Harness: `src/eval.js` (scoring/eligibility) + `scripts/eval.js` (CLI) + `tests/
 - [ ] **Smoke live run on 1–2 dev sessions:** `$env:GEMINI_API_KEY="<your key>"` (PowerShell) then `node scripts/eval.js --sessions sessions.json --labels labels.json --limit 2`.
 - [ ] **Full live run:** `node scripts/eval.js --sessions sessions.json --labels labels.json` — confirm the printed gate line: `hitsWithin1 >= 10` out of 20 eligible = **PASS** (dev/holdout breakdown printed separately). `INSUFFICIENT DATA` means <20 eligible labeled sessions; `FAIL` means <10 hits.
 - [ ] If the gate fails: iterate prompt/analyzer changes using **dev sessions only**, then re-run the full set once. Record the final `eval-results.json` summary (hits, exact vs ±1, dev vs holdout) in the commit/PR description before starting M6.
+
+## M6 — Cartoon Mascot
+
+**Pass criteria:** A clickable cartoon sits near Run/Submit on problem pages (placement varies per problem), watches idle, and clicking it after a failed Run/Submit shows the same analysis answer as the old text button ("here you were wrong / do this instead"), with thinking/happy/sad face states.
+
+- [ ] Refresh **LeetCode Bisect** (`↻`) on `chrome://extensions` and reload LeetCode problem tabs (`F5`).
+- [ ] On 3 different problems, confirm the cartoon appears near Run/Submit and the spot differs between problems (same spot when revisiting the same problem).
+- [ ] Confirm the idle cartoon gently bobs, and hover shows the `Where did I go wrong?` tooltip.
+- [ ] On a problem with a recorded failing verdict, click the cartoon: face switches to thinking while analyzing, then happy with the result panel showing first bad snapshot + explanation. Screenshot it.
+- [ ] Click the cartoon with no failing verdict recorded: sad face + "No failing Run or Submit verdict recorded" panel message.
+- [ ] Confirm the old text button is gone, analysis results match the pre-M6 button behavior, and all `node --test` tests still pass. (Optional: enable reduced-motion OS setting and confirm bobbing stops.)
