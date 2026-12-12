@@ -15,6 +15,12 @@ Meet the cat: a black-cat cartoon sits near the Run/Submit buttons (its spot cha
 
 The cat changes face while it works: idle → thinking → happy (answer ready) / sad (error).
 
+## Demo
+
+![Illustrated demo: cat watches code, code fails, click cat for first-bad-edit answer](docs/demo.svg)
+
+*Illustrated demo (animated diagram, not a screen recording): the cat watches, the submission fails, and clicking the cat returns the first bad edit plus the fix.*
+
 ## Install (developer mode)
 
 Currently distributed as unpacked source (not yet on the Chrome Web Store):
@@ -95,4 +101,4 @@ Manual test checklists per milestone live in `TESTING.md`; project state/history
 
 ## License
 
-No license file has been added yet — all rights reserved by default. Please ask the maintainer before reusing the code.
+MIT — see [LICENSE](LICENSE). Contributions welcome under the same terms.
