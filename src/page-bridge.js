@@ -6,7 +6,7 @@
   if (window.__LC_BISECT_PAGE_BRIDGE__) return;
   window.__LC_BISECT_PAGE_BRIDGE__ = true;
 
-  const SELECTORS = window.LC_BISECT_SELECTORS;
+  const SELECTORS = globalThis.LC_BISECT_SELECTORS || window.LC_BISECT_SELECTORS;
   if (!SELECTORS) {
     console.warn("[leetcode-bisect] Missing LC_BISECT_SELECTORS in MAIN world");
     return;

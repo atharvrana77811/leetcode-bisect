@@ -2,7 +2,7 @@
  * Centralized LeetCode page constants and selectors.
  * Kept in one file so page-structure changes require a single-file fix.
  */
-((root) => {
+(() => {
   const SELECTORS = {
     MESSAGE_SOURCE_PAGE: "leetcode-bisect-page",
     MESSAGE_SOURCE_CONTENT: "leetcode-bisect-content",
@@ -13,5 +13,10 @@
   if (typeof module !== "undefined" && module.exports) {
     module.exports = SELECTORS;
   }
-  root.LC_BISECT_SELECTORS = SELECTORS;
-})(typeof globalThis !== "undefined" ? globalThis : window);
+  if (typeof globalThis !== "undefined") {
+    globalThis.LC_BISECT_SELECTORS = SELECTORS;
+  }
+  if (typeof window !== "undefined") {
+    window.LC_BISECT_SELECTORS = SELECTORS;
+  }
+})();
