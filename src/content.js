@@ -100,8 +100,17 @@
   }
 
   function sendInit() {
+    // Only send structured-cloneable fields over postMessage (functions throw DataCloneError).
     window.postMessage(
-      { type: "LC_BISECT_INIT", config: SELECTORS },
+      {
+        type: "LC_BISECT_INIT",
+        config: {
+          MESSAGE_SOURCE_PAGE: SELECTORS.MESSAGE_SOURCE_PAGE,
+          MESSAGE_SOURCE_CONTENT: SELECTORS.MESSAGE_SOURCE_CONTENT,
+          IGNORED_MODEL_LANGUAGES: SELECTORS.IGNORED_MODEL_LANGUAGES,
+          EDITOR_CONTAINER_SELECTOR: SELECTORS.EDITOR_CONTAINER_SELECTOR,
+        },
+      },
       window.location.origin
     );
   }
