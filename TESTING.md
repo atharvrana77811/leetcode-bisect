@@ -56,3 +56,19 @@
 - [ ] Reload a LeetCode problem tab (`F5`) and verify the minimal **`Where did I go wrong?`** button appears next to **Submit**.
 - [ ] Solve with a deliberate bug (or use a recorded failing submission), confirm the failing verdict is captured, and click **`Where did I go wrong?`**.
 - [ ] Confirm the result panel displays valid JSON with `first_bad_snapshot_index`, `why_it_is_wrong`, `what_to_do_instead`, and `confidence`, and that the explanation accurately points to the bad edit.
+
+## M5 — Evaluation Harness and Accuracy Gate
+
+**Pass criteria:** A labeled set of ≥20 eligible real failing sessions (with stored problem title/statement) scores **≥10/20 hits** (predicted `first_bad_snapshot_index` exact or ±1 vs the hand label), reported separately for the frozen holdout set. **Do not start M6/M7 until this gate passes.**
+
+Harness: `src/eval.js` (scoring/eligibility) + `scripts/eval.js` (CLI) + `tests/eval.test.js`. Export comes from the options page (**Export all sessions (JSON)**).
+
+- [ ] **TLE check (last M3 item):** Submit `while (true) {}` at the top of a function and confirm `[leetcode-bisect] verdict captured` logs `verdict: "Time Limit Exceeded"`. If extra TLE fields appear in `raw verdict payload` logs, paste them for verification before relying on TLE sessions in the labeled set.
+- [ ] Run `node --test` in the repo root and confirm all tests in `tests/` pass (including `eval.test.js`).
+- [ ] **Collect 20 real failing sessions** with the current build: solve/submit failing attempts normally on LeetCode (Wrong Answer / Runtime Error / Compile Error / TLE) so each exported session has ≥1 snapshot, a failing verdict, and non-null `problemTitle`/`problemStatement`. Sessions recorded before M5 Commit 1 lack stored context and will be reported `excluded` (`missing-problem-statement`) — do not count them toward the 20. Sessions with no failing verdict or no meaningful snapshot are likewise excluded and reported.
+- [ ] **Export** from the options page and save the download as `sessions.json` in the repo root (git-ignored).
+- [ ] **Hand-label before running any eval:** create `labels.json` mapping each chosen sessionId to your judged first bad snapshot. Decide the holdout set (≥8 sessions) **before** running: `"<sessionId>": { "firstBadSnapshotIndex": <int>, "holdout": true }`; dev sessions use a plain integer or `"holdout": false`. Do not tune prompts on holdout sessions.
+- [ ] **Dry-run first** (no network, no API key): `node scripts/eval.js --sessions sessions.json --labels labels.json --dry-run` — confirm 20 eligible, 0 excluded/missing (fix the labeled set, not the harness, if not), and inspect `eval-results.json` prompt sizes.
+- [ ] **Smoke live run on 1–2 dev sessions:** `$env:GEMINI_API_KEY="<your key>"` (PowerShell) then `node scripts/eval.js --sessions sessions.json --labels labels.json --limit 2`.
+- [ ] **Full live run:** `node scripts/eval.js --sessions sessions.json --labels labels.json` — confirm the printed gate line: `hitsWithin1 >= 10` out of 20 eligible = **PASS** (dev/holdout breakdown printed separately). `INSUFFICIENT DATA` means <20 eligible labeled sessions; `FAIL` means <10 hits.
+- [ ] If the gate fails: iterate prompt/analyzer changes using **dev sessions only**, then re-run the full set once. Record the final `eval-results.json` summary (hits, exact vs ±1, dev vs holdout) in the commit/PR description before starting M6.

@@ -4,3 +4,7 @@ Thumbs.db
 .env.*
 node_modules/
 *.log
+# M5 eval data: local exports/results stay out of git (code + hand labels are yours to keep/commit separately)
+leetcode-bisect-sessions*.json
+sessions.json
+eval-results.json
