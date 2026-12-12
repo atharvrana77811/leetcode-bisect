@@ -1,7 +1,7 @@
 # LeetCode Bisect — Handoff State
 
-## Current Status (at commit `6c1fd28` + M6 docs)
-- **Repo:** `C:\Users\athar\.gemini\antigravity\scratch\leetcode-bisect`
+## Current Status (M7 README commit)
+- **Repo:** `C:\Users\athar\.gemini\antigravity\scratch\leetcode-bisect` — GitHub: `https://github.com/atharvrana77811/leetcode-bisect` (remote `origin`, branch `main`)
 - **Stack:** Plain JavaScript (Chrome Manifest V3), zero frameworks, zero bundler, zero backend, `node:test` for unit tests.
 - **Automated tests:** `node --test tests/*.test.js` -> 36/36 passing (`diff`, `session`, `storage`, `verdict`, `analyzer`, `eval`).
 - **Milestones:**
@@ -11,7 +11,8 @@
   - **M3 (Verdict capture):** `Wrong Answer` (`11`), `Runtime Error` (`15`), `Compile Error` (`20`), and `Accepted` (`10`) verified live on LeetCode. **One manual check left:** submit `while(true) {}` at the top of a function to confirm `Time Limit Exceeded`.
   - **M4 ("Where did I go wrong?" + Gemini):** Passed! Options page saved Gemini key (`gemini-3.8-flash`), button rendered next to Submit, and clicking it on `3sum-closest` Runtime Error returned valid JSON (`first_bad_snapshot_index: 0`, `confidence: 1`, accurate fix).
   - **M5 (Accuracy Gate):** Code built and verified live (`03e74ec` context capture, `803b015` options export, `80f079c` eval harness in `src/eval.js` + `scripts/eval.js`, `6c1fd28` Run-verdict fix: Run check payloads say "Accepted" even at 1/2 correct, so totals now override). **Numeric >=10/20 gate NOT run — waived by user** after verifying the pipeline works live on real sessions (partial collection: 22 sessions, 11 eligible). Re-running the gate later only needs 20 labeled eligible sessions + `scripts/eval.js`.
-  - **M6 (Cartoon — IN PROGRESS):** Clickable mascot near Run/Submit (per-problem placement) replacing the text button; click runs the same analysis. **M7 (README):** Last milestone after M6.
+  - **M6 (Cartoon):** Passed live. Yellow round mascot replaced by a hand-drawn SVG black cat peeking over an edge (big green eyes; idle/thinking/happy/sad states), per-problem placement near Run/Submit, click = same analysis. Also: duplicate raw-JSON panel block removed (`1b8a4c7`); default model switched to `gemini-3.5-flash-lite` after live timing (3.8-flash 10–54s vs lite ~2s, lite explanations verified correct) (`412666a`); student-ready Options (setup steps, Test Key, Erase all data, no key auto-fill) (`3c141fa`).
+  - **M7 (README):** Passed. Root `README.md` written (install, BYOK setup, privacy/key safety, troubleshooting, architecture, honest limits incl. waived accuracy gate) and pushed to GitHub. **All milestones M0–M7 complete** (M5 numeric gate waived, see above).
 
 ## Verified Live LeetCode & Extension Facts (Do Not Re-Guess)
 - **Extension architecture:**
