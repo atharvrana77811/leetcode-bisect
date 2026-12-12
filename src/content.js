@@ -1,6 +1,7 @@
 /**
  * Content script (ISOLATED world) for LeetCode problem pages.
  * M4: Adds minimal "Where did I go wrong?" button triggering Gemini timeline analysis on click.
+ * M6: The button is a clickable cartoon mascot near Run/Submit (per-problem placement).
  */
 (() => {
   const SELECTORS =
@@ -30,6 +31,7 @@
   }
 
   const BUTTON_ID = "lc-bisect-analyze-btn";
+  const MASCOT_STYLE_ID = "lc-bisect-mascot-style";
   const PANEL_ID = "lc-bisect-result-panel";
 
   let recorder = null;
@@ -240,7 +242,10 @@
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.textContent = "Close";
-    closeBtn.onclick = () => panel.remove();
+    closeBtn.onclick = () => {
+      panel.remove();
+      setMascotState("idle");
+    };
     header.append(title, closeBtn);
 
     panel.appendChild(header);
@@ -288,6 +293,7 @@
   async function handleAnalyzeClick() {
     const slug = activeSlug || SELECTORS.extractProblemSlug(window.location.pathname);
     if (!slug) return;
+    setMascotState("thinking");
 
     renderPanel((panel) => {
       const msg = document.createElement("p");
@@ -303,6 +309,7 @@
         msg.textContent = "No failing Run or Submit verdict recorded for this problem yet.";
         panel.appendChild(msg);
       });
+      setMascotState("sad");
       return;
     }
 
@@ -321,6 +328,7 @@
         msg.textContent = "No edit snapshots recorded after the initial code yet.";
         panel.appendChild(msg);
       });
+      setMascotState("sad");
       return;
     }
 
@@ -337,6 +345,7 @@
         msg.textContent = `Extension error: ${err.message}`;
         panel.appendChild(msg);
       });
+      setMascotState("sad");
       return;
     }
 
@@ -354,9 +363,11 @@
           panel.appendChild(optsBtn);
         }
       });
+      setMascotState("sad");
       return;
     }
 
+    setMascotState("happy");
     const r = response.result;
     console.log("[leetcode-bisect] analysis", r);
     renderPanel((panel) => {
@@ -374,23 +385,99 @@
     });
   }
 
+  const MASCOT_FACES = {
+    idle: {
+      eyes: '<circle cx="18" cy="24" r="2.6" fill="#263238"/><circle cx="30" cy="24" r="2.6" fill="#263238"/>',
+      mouth:
+        '<path d="M19 33 q5 3 10 0" fill="none" stroke="#263238" stroke-width="2" stroke-linecap="round"/>',
+    },
+    thinking: {
+      eyes: '<circle cx="18" cy="21" r="2.4" fill="#263238"/><circle cx="30" cy="21" r="2.4" fill="#263238"/>',
+      mouth: '<circle cx="24" cy="34" r="2.6" fill="none" stroke="#263238" stroke-width="2"/>',
+    },
+    happy: {
+      eyes: '<path d="M14 25 q4 -5 8 0" fill="none" stroke="#263238" stroke-width="2" stroke-linecap="round"/><path d="M26 25 q4 -5 8 0" fill="none" stroke="#263238" stroke-width="2" stroke-linecap="round"/>',
+      mouth: '<path d="M17 31 q7 7 14 0 q-2 6 -7 6 q-5 0 -7 -6 Z" fill="#263238"/>',
+    },
+    sad: {
+      eyes: '<circle cx="18" cy="25" r="2.6" fill="#263238"/><circle cx="30" cy="25" r="2.6" fill="#263238"/><path d="M14 19 l7 3 M34 19 l-7 3" stroke="#263238" stroke-width="2" stroke-linecap="round"/>',
+      mouth:
+        '<path d="M19 37 q5 -4 10 0" fill="none" stroke="#263238" stroke-width="2" stroke-linecap="round"/>',
+    },
+  };
+
+  function mascotSvg(state) {
+    const face = MASCOT_FACES[state] || MASCOT_FACES.idle;
+    return `<svg width="36" height="36" viewBox="0 0 48 48" role="img" aria-hidden="true"><path d="M24 11 V6" stroke="#263238" stroke-width="2.5" stroke-linecap="round"/><circle cx="24" cy="4.5" r="3" fill="#ff7043" stroke="#263238" stroke-width="1.5"/><circle cx="24" cy="27" r="17" fill="#ffd93b" stroke="#263238" stroke-width="2"/><circle cx="12" cy="30" r="3" fill="#ff9e9e" opacity="0.7"/><circle cx="36" cy="30" r="3" fill="#ff9e9e" opacity="0.7"/>${face.eyes}${face.mouth}</svg>`;
+  }
+
+  function setMascotState(state) {
+    const btn = document.getElementById(BUTTON_ID);
+    if (!btn) return;
+    btn.dataset.mascotState = state;
+    btn.innerHTML = mascotSvg(state);
+  }
+
+  function ensureMascotStyle() {
+    if (document.getElementById(MASCOT_STYLE_ID)) return;
+    const style = document.createElement("style");
+    style.id = MASCOT_STYLE_ID;
+    style.textContent = `
+#${BUTTON_ID}{background:transparent;border:none;padding:2px;margin-left:8px;cursor:pointer;line-height:0;border-radius:50%;animation:lc-bisect-bob 2.4s ease-in-out infinite}
+#${BUTTON_ID}:hover{filter:brightness(1.08)}
+#${BUTTON_ID}[data-mascot-state="thinking"]{animation-duration:.8s}
+#${BUTTON_ID}[data-mascot-state="sad"]{animation:none}
+@keyframes lc-bisect-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
+@media (prefers-reduced-motion: reduce){#${BUTTON_ID}{animation:none}}
+`;
+    document.head.appendChild(style);
+  }
+
+  // Deterministic per-problem spot (0, 1, or 2) around the Submit anchor:
+  // same spot on every visit to a question, different spots across questions.
+  function mascotSlotForSlug(slug) {
+    let hash = 0;
+    for (let i = 0; i < slug.length; i += 1) {
+      hash = (hash * 31 + slug.charCodeAt(i)) >>> 0;
+    }
+    return hash % 3;
+  }
+
+  function placeMascot(btn, anchor, slug) {
+    const slot = mascotSlotForSlug(slug);
+    btn.dataset.slug = slug;
+    btn.dataset.slot = String(slot);
+    if (slot === 0) anchor.insertAdjacentElement("beforebegin", btn);
+    else if (slot === 1) anchor.insertAdjacentElement("afterend", btn);
+    else (anchor.parentElement || anchor).appendChild(btn);
+  }
+
   function ensureAnalyzeButton() {
-    if (document.getElementById(BUTTON_ID)) return;
+    const slug = activeSlug || SELECTORS.extractProblemSlug(window.location.pathname);
+    if (!slug) return;
     const submitBtn = document.querySelector(SELECTORS.SUBMIT_BUTTON_SELECTOR);
     if (!submitBtn) return;
 
     // Insert outside Submit's Radix tooltip wrapper so hover tooltips stay separated.
     const anchor = submitBtn.closest("[data-state]") || submitBtn;
+
+    const existing = document.getElementById(BUTTON_ID);
+    if (existing) {
+      if (existing.dataset.slug !== slug) placeMascot(existing, anchor, slug);
+      return;
+    }
+
+    ensureMascotStyle();
     const btn = document.createElement("button");
     btn.id = BUTTON_ID;
     btn.type = "button";
-    btn.textContent = "Where did I go wrong?";
-    btn.style.marginLeft = "8px";
-    btn.style.padding = "4px 8px";
-    btn.style.cursor = "pointer";
+    btn.title = "Where did I go wrong?";
+    btn.setAttribute("aria-label", "Where did I go wrong?");
+    btn.dataset.mascotState = "idle";
+    btn.innerHTML = mascotSvg("idle");
     btn.addEventListener("click", handleAnalyzeClick);
 
-    anchor.insertAdjacentElement("afterend", btn);
+    placeMascot(btn, anchor, slug);
   }
 
   function installButtonObserver() {
