@@ -23,7 +23,7 @@
   - Title link: `a[href="/problems/<slug>/"]`
   - Description: `[data-track-load="description_content"]` (fallback `[data-qd-rendered-description]`)
   - Submit button: `button[data-e2e-locator="console-submit-button"]` (wrapped in `[data-state]` Radix tooltip; mount UI outside `[data-state]`).
-- **Gemini REST API:** `POST https://generativelanguage.googleapis.com/v1beta/models/<model>:generateContent` with header `x-goog-api-key`, `generationConfig: { responseMimeType: "application/json", responseJsonSchema }`, default model `gemini-3.8-flash`.
+- **Gemini REST API:** `POST https://generativelanguage.googleapis.com/v1beta/models/<model>:generateContent` with header `x-goog-api-key`, `generationConfig: { responseMimeType: "application/json", responseJsonSchema }`, default model `gemini-3.5-flash-lite` (changed after live timing: 3.8-flash took 10–54s/answer, lite ~2s with correct detailed explanations; 3.8-flash remains an options preset).
 
 ## Rules for Next Agent
 1. Think before coding: short plan + assumptions, wait for user approval per milestone.

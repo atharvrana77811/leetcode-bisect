@@ -1,6 +1,6 @@
 const KEY_STORAGE = "lc_bisect_gemini_api_key";
 const MODEL_STORAGE = "lc_bisect_gemini_model";
-const DEFAULT_MODEL = "gemini-3.8-flash";
+const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 const PRESET_MODELS = new Set(["gemini-3.8-flash", "gemini-3.5-flash-lite"]);
 
 const apiKeyInput = document.getElementById("apiKey");

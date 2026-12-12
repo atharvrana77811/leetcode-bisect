@@ -213,7 +213,7 @@ test("runEval live mode calls Gemini with the analyzer prompt and scores within-
   });
 
   assert.equal(calls.length, 1);
-  assert.match(calls[0].url, /models\/gemini-3\.8-flash:generateContent/);
+  assert.match(calls[0].url, /models\/gemini-3\.5-flash-lite:generateContent/);
   assert.equal(calls[0].options.headers["x-goog-api-key"], "test-key");
   const body = JSON.parse(calls[0].options.body);
   assert.match(body.contents[0].parts[0].text, /Given an array of integers nums/);

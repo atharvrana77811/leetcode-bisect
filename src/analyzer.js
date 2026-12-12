@@ -3,7 +3,7 @@
  * Pure JS, shared between extension (content + background) and M5 evaluation harness.
  */
 var LC_BISECT_ANALYZER = (() => {
-  const DEFAULT_MODEL = "gemini-3.8-flash";
+  const DEFAULT_MODEL = "gemini-3.5-flash-lite";
   const DEFAULT_MAX_SNAPSHOTS = 25;
   const DEFAULT_MAX_STATEMENT_CHARS = 3000;
 
