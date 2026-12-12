@@ -8,6 +8,7 @@ const modelPreset = document.getElementById("modelPreset");
 const customModelInput = document.getElementById("customModel");
 const saveBtn = document.getElementById("saveBtn");
 const clearBtn = document.getElementById("clearBtn");
+const exportBtn = document.getElementById("exportBtn");
 const statusEl = document.getElementById("status");
 
 function syncCustomVisibility() {
@@ -45,6 +46,37 @@ saveBtn.addEventListener("click", async () => {
     [MODEL_STORAGE]: model,
   });
   showStatus(apiKey ? `Saved (model: ${model}).` : "Saved without API key.");
+});
+
+exportBtn.addEventListener("click", async () => {
+  try {
+    if (typeof LC_BISECT_STORAGE === "undefined") {
+      showStatus("Export failed: session storage module not loaded.");
+      return;
+    }
+    // getAllProblemSessions filters to lc_bisect_problem:* keys, so the API key is excluded.
+    const all = await LC_BISECT_STORAGE.getAllProblemSessions();
+    const count = Object.values(all).reduce(
+      (n, sessions) => n + (Array.isArray(sessions) ? sessions.length : 0),
+      0
+    );
+    if (count === 0) {
+      showStatus("No sessions to export yet. Solve a problem on LeetCode first.");
+      return;
+    }
+    const blob = new Blob([JSON.stringify(all, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `leetcode-bisect-sessions-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    showStatus(`Exported ${count} session(s).`);
+  } catch (err) {
+    showStatus(`Export failed: ${err.message}`);
+  }
 });
 
 clearBtn.addEventListener("click", async () => {
