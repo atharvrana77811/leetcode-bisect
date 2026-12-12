@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "LeetCode Bisect",
+  "version": "0.0.1",
+  "description": "Passively records LeetCode coding sessions to pinpoint the first edit that introduced a bug.",
+  "content_scripts": [
+    {
+      "matches": ["https://leetcode.com/problems/*"],
+      "js": ["src/content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
