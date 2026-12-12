@@ -385,30 +385,38 @@
     });
   }
 
-  const MASCOT_FACES = {
-    idle: {
-      eyes: '<circle cx="18" cy="24" r="2.6" fill="#263238"/><circle cx="30" cy="24" r="2.6" fill="#263238"/>',
-      mouth:
-        '<path d="M19 33 q5 3 10 0" fill="none" stroke="#263238" stroke-width="2" stroke-linecap="round"/>',
-    },
-    thinking: {
-      eyes: '<circle cx="18" cy="21" r="2.4" fill="#263238"/><circle cx="30" cy="21" r="2.4" fill="#263238"/>',
-      mouth: '<circle cx="24" cy="34" r="2.6" fill="none" stroke="#263238" stroke-width="2"/>',
-    },
-    happy: {
-      eyes: '<path d="M14 25 q4 -5 8 0" fill="none" stroke="#263238" stroke-width="2" stroke-linecap="round"/><path d="M26 25 q4 -5 8 0" fill="none" stroke="#263238" stroke-width="2" stroke-linecap="round"/>',
-      mouth: '<path d="M17 31 q7 7 14 0 q-2 6 -7 6 q-5 0 -7 -6 Z" fill="#263238"/>',
-    },
-    sad: {
-      eyes: '<circle cx="18" cy="25" r="2.6" fill="#263238"/><circle cx="30" cy="25" r="2.6" fill="#263238"/><path d="M14 19 l7 3 M34 19 l-7 3" stroke="#263238" stroke-width="2" stroke-linecap="round"/>',
-      mouth:
-        '<path d="M19 37 q5 -4 10 0" fill="none" stroke="#263238" stroke-width="2" stroke-linecap="round"/>',
-    },
-  };
-
+  // Original hand-coded SVG cat (black cat peeking over an edge, big green
+  // eyes) drawn for this extension — not the Adobe Stock preview asset.
   function mascotSvg(state) {
-    const face = MASCOT_FACES[state] || MASCOT_FACES.idle;
-    return `<svg width="36" height="36" viewBox="0 0 48 48" role="img" aria-hidden="true"><path d="M24 11 V6" stroke="#263238" stroke-width="2.5" stroke-linecap="round"/><circle cx="24" cy="4.5" r="3" fill="#ff7043" stroke="#263238" stroke-width="1.5"/><circle cx="24" cy="27" r="17" fill="#ffd93b" stroke="#263238" stroke-width="2"/><circle cx="12" cy="30" r="3" fill="#ff9e9e" opacity="0.7"/><circle cx="36" cy="30" r="3" fill="#ff9e9e" opacity="0.7"/>${face.eyes}${face.mouth}</svg>`;
+    const effectiveState = ["idle", "thinking", "happy", "sad"].includes(state) ? state : "idle";
+    const leftEar =
+      effectiveState === "sad" ? "13,37 16,23 29,31" : "13,36 17,15 30,30";
+    const rightEar =
+      effectiveState === "sad" ? "51,37 48,23 35,31" : "51,36 47,15 34,30";
+
+    let eyes;
+    let mouth;
+    if (effectiveState === "happy") {
+      eyes =
+        '<path d="M17 44 q6 -6 12 0" fill="none" stroke="#9be15d" stroke-width="2.6" stroke-linecap="round"/><path d="M35 44 q6 -6 12 0" fill="none" stroke="#9be15d" stroke-width="2.6" stroke-linecap="round"/>';
+      mouth =
+        '<path d="M27 52 q2.5 2.5 5 0 q2.5 2.5 5 0" fill="none" stroke="#8896a3" stroke-width="1.8" stroke-linecap="round"/>';
+    } else {
+      const pupilShift = { idle: [1, 1], thinking: [-1, -2], sad: [0, 2] }[effectiveState];
+      const [dx, dy] = pupilShift;
+      eyes =
+        `<circle cx="23" cy="43" r="6.5" fill="#9be15d"/><circle cx="41" cy="43" r="6.5" fill="#9be15d"/>` +
+        `<circle cx="${23 + dx}" cy="${43 + dy}" r="3.6" fill="#101418"/><circle cx="${41 + dx}" cy="${43 + dy}" r="3.6" fill="#101418"/>` +
+        '<circle cx="25" cy="40.5" r="1.1" fill="#ffffff"/><circle cx="43" cy="40.5" r="1.1" fill="#ffffff"/>';
+      mouth =
+        effectiveState === "thinking"
+          ? '<circle cx="32" cy="53" r="1.9" fill="none" stroke="#8896a3" stroke-width="1.6"/>'
+          : effectiveState === "sad"
+            ? '<path d="M27 55 q5 -4 10 0" fill="none" stroke="#8896a3" stroke-width="1.8" stroke-linecap="round"/>'
+            : '<path d="M28 52 q2 2 4 0 q2 2 4 0" fill="none" stroke="#8896a3" stroke-width="1.8" stroke-linecap="round"/>';
+    }
+
+    return `<svg width="38" height="38" viewBox="0 0 64 64" role="img" aria-hidden="true"><rect x="3" y="3" width="58" height="58" rx="12" fill="#f7c948"/><polygon points="${leftEar}" fill="#14181d"/><polygon points="${rightEar}" fill="#14181d"/><ellipse cx="32" cy="45" rx="21" ry="17" fill="#14181d"/><path d="M27 30 l2.5 3 2.5-3 2.5 3 2.5-3" fill="none" stroke="#14181d" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 47 L21 45 M10 52 L21 50 M55 47 L43 45 M54 52 L43 50" stroke="#14181d" stroke-width="1.3" stroke-linecap="round"/>${eyes}<path d="M29.5 48.5 h5 l-2.5 3 Z" fill="#3d4a59"/>${mouth}<path d="M6 58 H58" stroke="#14181d" stroke-width="1.6"/><ellipse cx="19" cy="58" rx="6" ry="4.2" fill="#14181d"/><ellipse cx="45" cy="58" rx="6" ry="4.2" fill="#14181d"/><path d="M16.5 55.5 v3 M21 55.5 v3 M42.5 55.5 v3 M47 55.5 v3" stroke="#f7c948" stroke-width="1.2" stroke-linecap="round"/></svg>`;
   }
 
   function setMascotState(state) {
@@ -423,7 +431,7 @@
     const style = document.createElement("style");
     style.id = MASCOT_STYLE_ID;
     style.textContent = `
-#${BUTTON_ID}{background:transparent;border:none;padding:2px;margin-left:8px;cursor:pointer;line-height:0;border-radius:50%;animation:lc-bisect-bob 2.4s ease-in-out infinite}
+#${BUTTON_ID}{background:transparent;border:none;padding:2px;margin-left:8px;cursor:pointer;line-height:0;border-radius:12px;animation:lc-bisect-bob 2.4s ease-in-out infinite}
 #${BUTTON_ID}:hover{filter:brightness(1.08)}
 #${BUTTON_ID}[data-mascot-state="thinking"]{animation-duration:.8s}
 #${BUTTON_ID}[data-mascot-state="sad"]{animation:none}
