@@ -7,9 +7,23 @@ const apiKeyInput = document.getElementById("apiKey");
 const modelPreset = document.getElementById("modelPreset");
 const customModelInput = document.getElementById("customModel");
 const saveBtn = document.getElementById("saveBtn");
+const testBtn = document.getElementById("testBtn");
 const clearBtn = document.getElementById("clearBtn");
 const exportBtn = document.getElementById("exportBtn");
+const eraseBtn = document.getElementById("eraseBtn");
 const statusEl = document.getElementById("status");
+
+let hasSavedKey = false;
+
+function syncKeyPlaceholder() {
+  apiKeyInput.placeholder = hasSavedKey ? "Saved key (type to replace it)" : "AIza...";
+}
+
+function selectedModel() {
+  return modelPreset.value === "custom"
+    ? customModelInput.value.trim() || DEFAULT_MODEL
+    : modelPreset.value;
+}
 
 function syncCustomVisibility() {
   customModelInput.style.display = modelPreset.value === "custom" ? "block" : "none";
@@ -21,7 +35,10 @@ function showStatus(msg) {
 
 async function loadSettings() {
   const data = await chrome.storage.local.get([KEY_STORAGE, MODEL_STORAGE]);
-  apiKeyInput.value = data[KEY_STORAGE] || "";
+  // Do not fill the saved key back into the page DOM; only track that one exists.
+  hasSavedKey = Boolean((data[KEY_STORAGE] || "").trim());
+  apiKeyInput.value = "";
+  syncKeyPlaceholder();
   const savedModel = data[MODEL_STORAGE] || DEFAULT_MODEL;
   if (PRESET_MODELS.has(savedModel)) {
     modelPreset.value = savedModel;
@@ -35,17 +52,63 @@ async function loadSettings() {
 modelPreset.addEventListener("change", syncCustomVisibility);
 
 saveBtn.addEventListener("click", async () => {
-  const apiKey = apiKeyInput.value.trim();
-  const model =
-    modelPreset.value === "custom"
-      ? customModelInput.value.trim() || DEFAULT_MODEL
-      : modelPreset.value;
+  const typedKey = apiKeyInput.value.trim();
+  const model = selectedModel();
+
+  if (!typedKey && hasSavedKey) {
+    // Empty input means "keep the saved key"; Clear Key is the explicit removal path.
+    await chrome.storage.local.set({ [MODEL_STORAGE]: model });
+    showStatus(`Saved model ${model}. Saved API key kept.`);
+    return;
+  }
 
   await chrome.storage.local.set({
-    [KEY_STORAGE]: apiKey,
+    [KEY_STORAGE]: typedKey,
     [MODEL_STORAGE]: model,
   });
-  showStatus(apiKey ? `Saved (model: ${model}).` : "Saved without API key.");
+  hasSavedKey = Boolean(typedKey);
+  apiKeyInput.value = "";
+  syncKeyPlaceholder();
+  showStatus(typedKey ? `Saved (model: ${model}).` : "Saved without API key.");
+});
+
+testBtn.addEventListener("click", async () => {
+  try {
+    const typedKey = apiKeyInput.value.trim();
+    const stored = typedKey
+      ? null
+      : await chrome.storage.local.get(KEY_STORAGE);
+    const apiKey = typedKey || (stored?.[KEY_STORAGE] || "").trim();
+    if (!apiKey) {
+      showStatus("No API key yet. Paste your key above, then Save and Test.");
+      return;
+    }
+    const model = selectedModel();
+    showStatus("Testing key...");
+    // Same verified generateContent endpoint as background.js, with a tiny prompt.
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+        body: JSON.stringify({ contents: [{ parts: [{ text: "Reply with OK" }] }] }),
+      }
+    );
+    if (response.ok) {
+      showStatus(`Key works. Model ${model} responded.`);
+      return;
+    }
+    let detail = `HTTP ${response.status}`;
+    try {
+      const data = await response.json();
+      if (data?.error?.message) detail += `: ${data.error.message}`;
+    } catch {
+      // Keep the HTTP status detail.
+    }
+    showStatus(`Key test failed (${detail}). Check the key and model, then try again.`);
+  } catch (err) {
+    showStatus(`Key test failed: ${err.message}`);
+  }
 });
 
 exportBtn.addEventListener("click", async () => {
@@ -82,7 +145,35 @@ exportBtn.addEventListener("click", async () => {
 clearBtn.addEventListener("click", async () => {
   apiKeyInput.value = "";
   await chrome.storage.local.remove(KEY_STORAGE);
+  hasSavedKey = false;
+  syncKeyPlaceholder();
   showStatus("API key cleared.");
+});
+
+eraseBtn.addEventListener("click", async () => {
+  try {
+    const confirmed = window.confirm(
+      "Erase all recorded sessions and your saved API key from this browser? This cannot be undone."
+    );
+    if (!confirmed) return;
+
+    const prefix =
+      typeof LC_BISECT_STORAGE !== "undefined" ? LC_BISECT_STORAGE.KEY_PREFIX : "lc_bisect_problem:";
+    const all = await chrome.storage.local.get(null);
+    const problemKeys = Object.keys(all || {}).filter((k) => k.startsWith(prefix));
+    const sessionCount = problemKeys.reduce(
+      (n, k) => n + (Array.isArray(all[k]) ? all[k].length : 0),
+      0
+    );
+
+    await chrome.storage.local.remove([...problemKeys, KEY_STORAGE]);
+    apiKeyInput.value = "";
+    hasSavedKey = false;
+    syncKeyPlaceholder();
+    showStatus(`Erased ${sessionCount} session(s) and your saved API key.`);
+  } catch (err) {
+    showStatus(`Erase failed: ${err.message}`);
+  }
 });
 
 loadSettings();

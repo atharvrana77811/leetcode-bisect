@@ -16,6 +16,13 @@
 <body>
   <h2>LeetCode Bisect — Gemini API Settings</h2>
 
+  <p class="note" style="margin-top: 0;">
+    <strong>Setup (2 minutes):</strong>
+    1) Open Google AI Studio → API keys → create a free key.
+    2) Paste it below → Save → Test key.
+    3) Go to LeetCode, solve a problem. After a failed Run/Submit, click the cat near Submit.
+  </p>
+
   <label for="apiKey">Gemini API Key (Google AI Studio)</label>
   <input id="apiKey" type="password" placeholder="AIza..." autocomplete="off" />
 
@@ -29,13 +36,19 @@
 
   <div class="actions">
     <button id="saveBtn" type="button">Save</button>
+    <button id="testBtn" type="button">Test Key</button>
     <button id="clearBtn" type="button">Clear Key</button>
   </div>
 
   <h2>Session Data</h2>
   <div class="actions">
     <button id="exportBtn" type="button">Export all sessions (JSON)</button>
+    <button id="eraseBtn" type="button">Erase all my data</button>
   </div>
+  <p class="note">
+    On a shared/school computer: use <strong>Erase all my data</strong> when you finish — it deletes all recorded
+    sessions and your saved API key from this browser.
+  </p>
 
   <div id="status" role="status"></div>
 
