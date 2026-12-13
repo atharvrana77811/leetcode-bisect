@@ -19,9 +19,9 @@ The cat changes face while it works: idle → thinking → happy (answer ready) 
 
 ## Demo
 
-![Illustrated demo: cat watches code, code fails, click cat for first-bad-edit answer](docs/demo.svg)
+![Demo: cat watches code, code fails, click cat for first-bad-edit answer](docs/demo.gif)
 
-*Illustrated demo (animated diagram, not a screen recording): the cat watches, the submission fails, and clicking the cat returns the first bad edit plus the fix.*
+*Animated demo (illustrated, not a screen recording): the cat watches, the submission fails, and clicking the cat returns the first bad edit plus the fix.*
 
 ## Install (developer mode)
 
