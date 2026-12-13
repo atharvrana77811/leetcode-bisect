@@ -43,7 +43,7 @@
 
 - [ ] Refresh **LeetCode Bisect** (`↻`) on `chrome://extensions` and reload a LeetCode problem tab (`F5`).
 - [ ] **Wrong Answer:** Submit a solution with a wrong answer and confirm `[leetcode-bisect] verdict captured` logs `verdict: "Wrong Answer"` with `failingCase.input`, `expectedOutput`, and `actualOutput`.
-- [ ] **Time Limit Exceeded:** Submit an infinite loop (e.g. `while (true) {}`) and confirm `[leetcode-bisect] verdict captured` logs `verdict: "Time Limit Exceeded"` with `failingCase.input` (if any `raw verdict payload` logs, paste it so we verify any extra TLE fields).
+- [x] **Time Limit Exceeded:** Submit an infinite loop (e.g. `while (true) {}`) and confirm `[leetcode-bisect] verdict captured` logs `verdict: "Time Limit Exceeded"` with `failingCase.input` (if any `raw verdict payload` logs, paste it so we verify any extra TLE fields). **Verified live:** LeetCode showed Time Limit Exceeded and the cat correctly identified the infinite-loop snapshot from the captured verdict.
 - [ ] **Runtime Error:** Submit code that crashes (e.g. `vector<int> v; return v.at(10);` or divide by zero / null deref) and confirm `[leetcode-bisect] verdict captured` logs `verdict: "Runtime Error"` with `failingCase.input` and `failingCase.error`.
 - [ ] **Accepted:** Submit a working solution and confirm `[leetcode-bisect] verdict captured (Accepted -> session ended)` logs and `JSON.parse(await __LC_BISECT_EXPORT_PROBLEM__())` includes `verdicts` and `endReason: "accepted"`.
 
