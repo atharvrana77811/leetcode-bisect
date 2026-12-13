@@ -93,6 +93,30 @@ test("buildAnalysisPrompt includes problem, initialCode, diffs, and failingCase"
   assert.ok(req.generationConfig.responseJsonSchema.required.includes("first_bad_snapshot_index"));
 });
 
+test("buildAnalysisPrompt excludes snapshots after the failing verdict's submitted snapshot", () => {
+  const session = {
+    problemSlug: "two-sum",
+    language: "cpp",
+    initialCode: "class Solution {};",
+    snapshots: [0, 1, 2, 3].map((i) => ({
+      index: i,
+      diff: `@@ -1 +1 @@\n+line${i}`,
+      linesAdded: 1,
+      linesRemoved: 0,
+    })),
+    verdicts: [],
+  };
+  const { validIndices, promptText } = buildAnalysisPrompt({
+    title: "T",
+    statement: "S",
+    session,
+    failingVerdict: { verdict: "Wrong Answer", snapshotIndex: 1 },
+  });
+  assert.deepEqual(validIndices, [0, 1]);
+  assert.doesNotMatch(promptText, /Snapshot #2/);
+  assert.doesNotMatch(promptText, /Snapshot #3/);
+});
+
 test("buildAnalysisPrompt with excludeIndices asks for the next distinct error or -1", () => {
   const session = {
     problemSlug: "two-sum",

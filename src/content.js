@@ -384,7 +384,10 @@
     const r = response.result;
     console.log("[leetcode-bisect] analysis", r);
 
-    if (r.first_bad_snapshot_index === -1) {
+    // Never loop: a repeated index means the model ignored the exclusion list.
+    const alreadyShown =
+      analysisSequence && analysisSequence.excludedIndices.includes(r.first_bad_snapshot_index);
+    if (r.first_bad_snapshot_index === -1 || alreadyShown) {
       setMascotState("happy");
       renderPanel((panel) => {
         const msg = document.createElement("p");

@@ -84,9 +84,20 @@ var LC_BISECT_ANALYZER = (() => {
     const excluded = (Array.isArray(excludeIndices) ? excludeIndices : []).filter(
       (i) => Number.isInteger(i) && i >= 0
     );
-    const selectedSnapshots = selectMeaningfulSnapshots(session?.snapshots, maxSnapshots);
+    // Only edits up to the submitted snapshot can have caused this verdict;
+    // later fixing edits (made while reading the answer) must not pollute the timeline.
+    const verdictCutoff = Number.isInteger(failingVerdict?.snapshotIndex)
+      ? failingVerdict.snapshotIndex
+      : null;
+    const timelineSnapshots =
+      verdictCutoff === null
+        ? session?.snapshots
+        : (Array.isArray(session?.snapshots) ? session.snapshots : []).filter(
+            (s) => s && typeof s.index === "number" && s.index <= verdictCutoff
+          );
+    const selectedSnapshots = selectMeaningfulSnapshots(timelineSnapshots, maxSnapshots);
     const omittedSnapshotCount =
-      meaningfulSnapshots(session?.snapshots).length - selectedSnapshots.length;
+      meaningfulSnapshots(timelineSnapshots).length - selectedSnapshots.length;
     const trimmedStatement = (statement || "").trim().slice(0, maxStatementChars);
 
     const timelineText =
