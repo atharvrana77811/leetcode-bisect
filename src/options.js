@@ -43,12 +43,19 @@ function addAnalyticsLine(text) {
   analyticsEl.appendChild(p);
 }
 
+function addAnalyticsHeading(text) {
+  const heading = document.createElement("h3");
+  heading.style.margin = "18px 0 6px";
+  heading.textContent = text;
+  analyticsEl.appendChild(heading);
+}
+
 function addAnalyticsBar(label, count, maxCount) {
   const row = document.createElement("div");
   row.className = "bar-row";
-  const labelEl = document.createElement("span");
+  const labelEl = document.createElement("div");
   labelEl.className = "bar-label";
-  labelEl.textContent = `${label}: ${count}`;
+  labelEl.textContent = `${label} — ${count} times`;
   const track = document.createElement("div");
   track.className = "bar-track";
   const fill = document.createElement("div");
@@ -58,6 +65,31 @@ function addAnalyticsBar(label, count, maxCount) {
   row.append(labelEl, track);
   analyticsEl.appendChild(row);
 }
+
+const PLAIN_VERDICT_LABELS = {
+  "Wrong Answer": "Wrong answer",
+  "Runtime Error": "Code crashes while running",
+  "Compile Error": "Code does not compile (spelling/syntax mistake)",
+  "Time Limit Exceeded": "Too slow — ran out of time",
+  Accepted: "Correct answer",
+};
+
+const PLAIN_MISTAKE_LABELS = {
+  "off-by-one / bounds": "Off-by-one (loop goes one too far or one too short)",
+  "wrong condition": "Wrong condition (<, >, == mixed up)",
+  "wrong variable / name": "Used the wrong variable",
+  "edge case / null": "Forgot empty or very small inputs",
+  "syntax / compile error": "Spelling/syntax mistake in code",
+  "other logic": "Other logic mistake",
+};
+
+const PLAIN_BUCKET_LABELS = {
+  "0": "Right at the first edit",
+  "1-2": "After 1–2 edits",
+  "3-5": "After 3–5 edits",
+  "6+": "After 6 or more edits",
+  unknown: "Not sure (older sessions)",
+};
 
 async function renderAnalytics() {
   if (typeof LC_BISECT_STORAGE === "undefined" || typeof LC_BISECT_STATS === "undefined") {
@@ -70,52 +102,99 @@ async function renderAnalytics() {
 
   analyticsEl.innerHTML = "";
   if (stats.totalSessions === 0 && stats.analyses.total === 0) {
-    addAnalyticsLine("No sessions recorded yet. Solve a problem on LeetCode first; your analytics appear here.");
+    addAnalyticsLine("Nothing here yet. Solve a problem on LeetCode first — your practice summary will appear here.");
     return;
   }
 
-  addAnalyticsLine(`Sessions recorded: ${stats.totalSessions} across ${stats.problemsAttempted} problem(s)`);
+  const titleBySlug = {};
+  for (const slugSessions of Object.values(sessions || {})) {
+    if (!Array.isArray(slugSessions)) continue;
+    for (const s of slugSessions) {
+      if (s?.problemSlug && s?.problemTitle && !titleBySlug[s.problemSlug]) {
+        titleBySlug[s.problemSlug] = s.problemTitle;
+      }
+    }
+  }
+  const displayName = (slug) => titleBySlug[slug] || slug;
+
+  // One-line plain summary first, details below.
+  const summary = document.createElement("p");
+  summary.style.cssText =
+    "background:#fef9e7;border:1px solid #f0b429;border-radius:8px;padding:10px 12px;margin:8px 0";
+  const summaryParts = [];
+  const topMistake = stats.analyses.topMistakes[0];
+  if (topMistake) {
+    summaryParts.push(
+      `Your most common mistake step is: ${PLAIN_MISTAKE_LABELS[topMistake.category] || topMistake.category} (${topMistake.count} times).`
+    );
+  }
+  const topBucket = Object.entries(stats.firstFailureHistogram).sort((a, b) => b[1] - a[1])[0];
+  if (topBucket && topBucket[1] > 0) {
+    summaryParts.push(
+      `Your code usually breaks ${PLAIN_BUCKET_LABELS[topBucket[0]].toLowerCase()} (${topBucket[1]} times).`
+    );
+  }
+  if (stats.mostFailedProblems.length > 0) {
+    const worst = stats.mostFailedProblems[0];
+    summaryParts.push(
+      `Question you fail most: ${displayName(worst.problemSlug)} (${worst.failingSessions} times).`
+    );
+  }
+  summary.textContent =
+    "In short: " +
+    (summaryParts.length > 0
+      ? summaryParts.join(" ")
+      : "Keep practicing — after a few failures and cat clicks, your pattern will show here.");
+  analyticsEl.appendChild(summary);
+
+  addAnalyticsHeading("Your practice so far");
+  addAnalyticsLine(`You practiced ${stats.problemsAttempted} question(s).`);
+  addAnalyticsLine(`You finished with a correct answer ${stats.solvedSessions} time(s).`);
+  addAnalyticsLine(`Your code failed ${stats.failingSessions} time(s).`);
   addAnalyticsLine(
-    `Solved: ${stats.solvedSessions} (${stats.successRate}%) · Sessions with a failure: ${stats.failingSessions}`
+    `On average, code failed after about ${stats.avgSnapshotsPerFailingSession} edits.`
   );
-  addAnalyticsLine(`Average edits in failing sessions: ${stats.avgSnapshotsPerFailingSession}`);
 
   const verdictEntries = Object.entries(stats.verdictCounts).sort((a, b) => b[1] - a[1]);
   if (verdictEntries.length > 0) {
-    addAnalyticsLine("Verdicts received:");
+    addAnalyticsHeading("What usually goes wrong when you run/submit?");
     const maxVerdicts = verdictEntries[0][1];
-    for (const [label, count] of verdictEntries) addAnalyticsBar(label, count, maxVerdicts);
+    for (const [label, count] of verdictEntries) {
+      addAnalyticsBar(PLAIN_VERDICT_LABELS[label] || label, count, maxVerdicts);
+    }
   }
 
-  addAnalyticsLine("Your code first fails at snapshot:");
-  const histogramEntries = Object.entries(stats.firstFailureHistogram);
-  const maxHistogram = Math.max(1, ...histogramEntries.map(([, count]) => count));
-  for (const [bucket, count] of histogramEntries) {
-    addAnalyticsBar(bucket === "unknown" ? "unknown (no snapshot index)" : bucket, count, maxHistogram);
+  const histogramEntries = Object.entries(stats.firstFailureHistogram).filter(
+    ([, count]) => count > 0
+  );
+  if (histogramEntries.length > 0) {
+    addAnalyticsHeading("When does your code usually break?");
+    const maxHistogram = Math.max(1, ...histogramEntries.map(([, count]) => count));
+    for (const [bucket, count] of histogramEntries) {
+      addAnalyticsBar(PLAIN_BUCKET_LABELS[bucket] || bucket, count, maxHistogram);
+    }
   }
 
   if (stats.mostFailedProblems.length > 0) {
-    addAnalyticsLine("Most-failed problems:");
+    addAnalyticsHeading("Questions you fail most");
     for (const entry of stats.mostFailedProblems) {
-      addAnalyticsLine(`- ${entry.problemSlug}: ${entry.failingSessions} failing session(s)`);
+      addAnalyticsLine(`- ${displayName(entry.problemSlug)}: failed ${entry.failingSessions} times`);
     }
   }
 
+  addAnalyticsHeading("Help from the cat");
   if (stats.analyses.total > 0) {
-    addAnalyticsLine(
-      `Saved cat analyses: ${stats.analyses.total}` +
-        (stats.analyses.avgConfidence === null
-          ? ""
-          : ` (average confidence ${stats.analyses.avgConfidence})`)
-    );
+    addAnalyticsLine(`You asked the cat for help ${stats.analyses.total} time(s).`);
     addAnalyticsLine("Mistake steps the cat found most often:");
     const maxMistakes = stats.analyses.topMistakes[0]?.count || 1;
     for (const entry of stats.analyses.topMistakes) {
-      addAnalyticsBar(entry.category, entry.count, maxMistakes);
+      addAnalyticsBar(PLAIN_MISTAKE_LABELS[entry.category] || entry.category, entry.count, maxMistakes);
     }
-    addAnalyticsLine("Mistake-step categories are a simple keyword estimate from the cat's explanations.");
+    addAnalyticsLine("Mistake steps are a simple estimate from the cat's words.");
   } else {
-    addAnalyticsLine("Mistake steps: after a failed submission, click the cat a few times — saved answers are tallied here.");
+    addAnalyticsLine(
+      "Tip: after a failed submission, click the cat a few times — its answers will be counted here."
+    );
   }
 }
 
