@@ -1,5 +1,6 @@
 const KEY_STORAGE = "lc_bisect_gemini_api_key";
 const MODEL_STORAGE = "lc_bisect_gemini_model";
+const ANALYSES_KEY = "lc_bisect_analyses";
 const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 const PRESET_MODELS = new Set(["gemini-3.8-flash", "gemini-3.5-flash-lite"]);
 
@@ -11,6 +12,8 @@ const testBtn = document.getElementById("testBtn");
 const clearBtn = document.getElementById("clearBtn");
 const exportBtn = document.getElementById("exportBtn");
 const eraseBtn = document.getElementById("eraseBtn");
+const refreshStatsBtn = document.getElementById("refreshStatsBtn");
+const analyticsEl = document.getElementById("analytics");
 const statusEl = document.getElementById("status");
 
 let hasSavedKey = false;
@@ -31,6 +34,89 @@ function syncCustomVisibility() {
 
 function showStatus(msg) {
   statusEl.textContent = msg;
+}
+
+function addAnalyticsLine(text) {
+  const p = document.createElement("p");
+  p.style.margin = "6px 0";
+  p.textContent = text;
+  analyticsEl.appendChild(p);
+}
+
+function addAnalyticsBar(label, count, maxCount) {
+  const row = document.createElement("div");
+  row.className = "bar-row";
+  const labelEl = document.createElement("span");
+  labelEl.className = "bar-label";
+  labelEl.textContent = `${label}: ${count}`;
+  const track = document.createElement("div");
+  track.className = "bar-track";
+  const fill = document.createElement("div");
+  fill.className = "bar-fill";
+  fill.style.width = maxCount > 0 ? `${Math.max(4, Math.round((count / maxCount) * 100))}%` : "0%";
+  track.appendChild(fill);
+  row.append(labelEl, track);
+  analyticsEl.appendChild(row);
+}
+
+async function renderAnalytics() {
+  if (typeof LC_BISECT_STORAGE === "undefined" || typeof LC_BISECT_STATS === "undefined") {
+    analyticsEl.textContent = "Analytics modules not loaded.";
+    return;
+  }
+  const sessions = await LC_BISECT_STORAGE.getAllProblemSessions();
+  const analyses = await LC_BISECT_STORAGE.getAnalyses();
+  const stats = LC_BISECT_STATS.computeStats(sessions, analyses);
+
+  analyticsEl.innerHTML = "";
+  if (stats.totalSessions === 0 && stats.analyses.total === 0) {
+    addAnalyticsLine("No sessions recorded yet. Solve a problem on LeetCode first; your analytics appear here.");
+    return;
+  }
+
+  addAnalyticsLine(`Sessions recorded: ${stats.totalSessions} across ${stats.problemsAttempted} problem(s)`);
+  addAnalyticsLine(
+    `Solved: ${stats.solvedSessions} (${stats.successRate}%) · Sessions with a failure: ${stats.failingSessions}`
+  );
+  addAnalyticsLine(`Average edits in failing sessions: ${stats.avgSnapshotsPerFailingSession}`);
+
+  const verdictEntries = Object.entries(stats.verdictCounts).sort((a, b) => b[1] - a[1]);
+  if (verdictEntries.length > 0) {
+    addAnalyticsLine("Verdicts received:");
+    const maxVerdicts = verdictEntries[0][1];
+    for (const [label, count] of verdictEntries) addAnalyticsBar(label, count, maxVerdicts);
+  }
+
+  addAnalyticsLine("Your code first fails at snapshot:");
+  const histogramEntries = Object.entries(stats.firstFailureHistogram);
+  const maxHistogram = Math.max(1, ...histogramEntries.map(([, count]) => count));
+  for (const [bucket, count] of histogramEntries) {
+    addAnalyticsBar(bucket === "unknown" ? "unknown (no snapshot index)" : bucket, count, maxHistogram);
+  }
+
+  if (stats.mostFailedProblems.length > 0) {
+    addAnalyticsLine("Most-failed problems:");
+    for (const entry of stats.mostFailedProblems) {
+      addAnalyticsLine(`- ${entry.problemSlug}: ${entry.failingSessions} failing session(s)`);
+    }
+  }
+
+  if (stats.analyses.total > 0) {
+    addAnalyticsLine(
+      `Saved cat analyses: ${stats.analyses.total}` +
+        (stats.analyses.avgConfidence === null
+          ? ""
+          : ` (average confidence ${stats.analyses.avgConfidence})`)
+    );
+    addAnalyticsLine("Mistake steps the cat found most often:");
+    const maxMistakes = stats.analyses.topMistakes[0]?.count || 1;
+    for (const entry of stats.analyses.topMistakes) {
+      addAnalyticsBar(entry.category, entry.count, maxMistakes);
+    }
+    addAnalyticsLine("Mistake-step categories are a simple keyword estimate from the cat's explanations.");
+  } else {
+    addAnalyticsLine("Mistake steps: after a failed submission, click the cat a few times — saved answers are tallied here.");
+  }
 }
 
 async function loadSettings() {
@@ -165,15 +251,26 @@ eraseBtn.addEventListener("click", async () => {
       (n, k) => n + (Array.isArray(all[k]) ? all[k].length : 0),
       0
     );
+    const analysisCount = Array.isArray(all[ANALYSES_KEY]) ? all[ANALYSES_KEY].length : 0;
 
-    await chrome.storage.local.remove([...problemKeys, KEY_STORAGE]);
+    await chrome.storage.local.remove([...problemKeys, KEY_STORAGE, ANALYSES_KEY]);
     apiKeyInput.value = "";
     hasSavedKey = false;
     syncKeyPlaceholder();
-    showStatus(`Erased ${sessionCount} session(s) and your saved API key.`);
+    showStatus(
+      `Erased ${sessionCount} session(s), ${analysisCount} saved analysis(es), and your saved API key.`
+    );
+    renderAnalytics().catch(() => {});
   } catch (err) {
     showStatus(`Erase failed: ${err.message}`);
   }
 });
 
+refreshStatsBtn.addEventListener("click", () => {
+  renderAnalytics().catch((err) => showStatus(`Analytics failed: ${err.message}`));
+});
+
 loadSettings();
+renderAnalytics().catch((err) => {
+  analyticsEl.textContent = `Analytics failed: ${err.message}`;
+});

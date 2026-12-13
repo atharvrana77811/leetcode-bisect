@@ -415,6 +415,18 @@
     if (!analysisSequence.excludedIndices.includes(r.first_bad_snapshot_index)) {
       analysisSequence.excludedIndices.push(r.first_bad_snapshot_index);
     }
+    if (typeof STORAGE.appendAnalysis === "function") {
+      STORAGE.appendAnalysis({
+        sessionId: target.session.id,
+        problemSlug: target.session.problemSlug || slug,
+        verdictSnapshotIndex: target.failingVerdict.snapshotIndex ?? null,
+        firstBadSnapshotIndex: r.first_bad_snapshot_index,
+        why: r.why_it_is_wrong,
+        what: r.what_to_do_instead,
+        confidence: r.confidence,
+        timestamp: Date.now(),
+      }).catch((err) => console.warn("[leetcode-bisect] analysis save failed", err));
+    }
   }
 
   // Original hand-coded SVG cat (black cat peeking over an edge, big green

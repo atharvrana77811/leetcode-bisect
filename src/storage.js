@@ -4,8 +4,10 @@
  */
 var LC_BISECT_STORAGE = (() => {
   const KEY_PREFIX = "lc_bisect_problem:";
+  const ANALYSES_KEY = "lc_bisect_analyses";
   const DEFAULT_MAX_BYTES_PER_PROBLEM = 200 * 1024;
   const DEFAULT_MAX_SESSIONS_PER_PROBLEM = 25;
+  const DEFAULT_MAX_ANALYSES = 200;
 
   const writeQueues = new Map();
 
@@ -134,8 +136,34 @@ var LC_BISECT_STORAGE = (() => {
     };
   }
 
+  async function getAnalyses(options = {}) {
+    const storageArea = options.storageArea || defaultStorageArea();
+    const key = options.analysesKey || ANALYSES_KEY;
+    const result = await storageArea.get(key);
+    return Array.isArray(result?.[key]) ? result[key] : [];
+  }
+
+  // Cat analyses are kept separately from sessions (export shape stays sessions-only
+  // for the eval harness); dashboard reads them via getAnalyses.
+  async function appendAnalysis(record, options = {}) {
+    const storageArea = options.storageArea || defaultStorageArea();
+    const maxAnalyses = options.maxAnalyses ?? DEFAULT_MAX_ANALYSES;
+    const key = options.analysesKey || ANALYSES_KEY;
+    if (!record || typeof record !== "object") {
+      throw new Error("analysis record is required");
+    }
+    return enqueueWrite(key, async () => {
+      const existing = await getAnalyses({ storageArea, analysesKey: key });
+      const next = [...existing, { ...record }].slice(-maxAnalyses);
+      await storageArea.set({ [key]: next });
+      return next;
+    });
+  }
+
   const api = {
     KEY_PREFIX,
+    ANALYSES_KEY,
+    DEFAULT_MAX_ANALYSES,
     DEFAULT_MAX_BYTES_PER_PROBLEM,
     DEFAULT_MAX_SESSIONS_PER_PROBLEM,
     getProblemKey,
@@ -145,6 +173,8 @@ var LC_BISECT_STORAGE = (() => {
     upsertSession,
     getAllProblemSessions,
     getStorageStats,
+    getAnalyses,
+    appendAnalysis,
   };
 
   if (typeof module !== "undefined" && module.exports) {

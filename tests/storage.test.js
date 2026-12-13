@@ -7,6 +7,9 @@ const {
   getStorageStats,
   enforceProblemCap,
   estimateBytes,
+  getAnalyses,
+  appendAnalysis,
+  ANALYSES_KEY,
 } = require("../src/storage.js");
 
 function createMockStorageArea() {
@@ -83,6 +86,23 @@ test("trims oldest snapshots if a single session exceeds maxBytes", () => {
   assert.equal(capped.length, 1);
   assert.ok(estimateBytes(capped) <= 450);
   assert.ok(capped[0].snapshots.length < 10);
+});
+
+test("appendAnalysis stores records under the analyses key, capped to the newest entries", async () => {
+  const storageArea = createMockStorageArea();
+  assert.deepEqual(await getAnalyses({ storageArea }), []);
+
+  await appendAnalysis({ firstBadSnapshotIndex: 0, why: "a" }, { storageArea });
+  const capped = await appendAnalysis(
+    { firstBadSnapshotIndex: 1, why: "b" },
+    { storageArea, maxAnalyses: 1 }
+  );
+  assert.equal(capped.length, 1);
+  assert.equal(capped[0].why, "b");
+
+  const sessions = await getAllProblemSessions({ storageArea });
+  assert.deepEqual(sessions, {}, "analyses must not leak into the sessions export shape");
+  assert.ok(ANALYSES_KEY.startsWith("lc_bisect_analyses"));
 });
 
 test("getAllProblemSessions returns sessions grouped by problem slug", async () => {
