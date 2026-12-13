@@ -85,3 +85,13 @@ Harness: `src/eval.js` (scoring/eligibility) + `scripts/eval.js` (CLI) + `tests/
 - [ ] On a problem with a recorded failing verdict, click the cartoon: face switches to thinking while analyzing, then happy with the result panel showing first bad snapshot + explanation. Screenshot it.
 - [ ] Click the cartoon with no failing verdict recorded: sad face + "No failing Run or Submit verdict recorded" panel message.
 - [ ] Confirm the old text button is gone, analysis results match the pre-M6 button behavior, and all `node --test` tests still pass. (Optional: enable reduced-motion OS setting and confirm bobbing stops.)
+
+## Analytics Dashboard + Sequential Next-Error (post-M7)
+
+**Pass criteria:** Options → **My Analytics** shows session/verdict/histogram/most-failed stats matching the exported sessions; saved cat answers tally into mistake-step categories; panel **Next error** walks distinct bugs then reports none left.
+
+- [ ] Refresh **LeetCode Bisect** (`↻`) and reload a problem tab. Open Options → **My Analytics** (auto-loads; **Refresh analytics** re-reads).
+- [ ] Cross-check totals against an exported `sessions.json`: session count, solved count, verdict counts, most-failed problem.
+- [ ] Make a session with **two distinct bugs in separate snapshots** (≥2s pause between edits), submit fail, click cat → answer #1, click **Next error →** → a *different* snapshot/bug, click again → "No further distinct error found in this timeline." (when no third bug exists).
+- [ ] After those clicks, Refresh analytics: **Saved cat analyses** count increased and mistake-step bars appear (keyword estimate disclaimer shown).
+- [ ] Export sessions again: file shape is still sessions-only (no analyses leak into eval input). Use **Erase all my data** on a throwaway profile/backup first and confirm analytics return to the empty state.

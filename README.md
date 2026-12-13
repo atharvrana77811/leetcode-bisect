@@ -13,7 +13,9 @@ Meet the cat: a black-cat cartoon sits near the Run/Submit buttons (its spot cha
    - **Why it is wrong:** what that edit broke
    - **What to do instead:** the specific fix
 
-The cat changes face while it works: idle → thinking → happy (answer ready) / sad (error).
+The cat changes face while it works: idle → thinking → happy (answer ready) / sad (error). If one edit introduced several problems, the panel's **Next error** button asks for the next distinct bug (and says so when none remain).
+
+**My Analytics** (Options page) tallies your history: sessions/solved rate, verdict breakdown, most-failed problems, where your code usually first breaks, and — from saved cat answers — your most frequent mistake steps (off-by-one/bounds, wrong condition, syntax, etc.). Mistake-step categories are a transparent keyword estimate from the cat's explanations, not ground truth.
 
 ## Demo
 
@@ -46,7 +48,7 @@ Key safety:
 
 ## Privacy
 
-- Sessions (code snapshots, diffs, verdicts) are stored **locally** in `chrome.storage.local`, capped per problem (200 KB / 25 sessions, oldest evicted). The stored problem statement is capped at 3,000 characters.
+- Sessions (code snapshots, diffs, verdicts) are stored **locally** in `chrome.storage.local`, capped per problem (200 KB / 25 sessions, oldest evicted). The stored problem statement is capped at 3,000 characters. Cat answers you request are also saved locally (newest 200) to power My Analytics mistake-step tallies; **Erase all my data** deletes sessions, saved answers, and your key together.
 - Code and diffs are sent to the Gemini API **only when you click the cat**. No analytics, no tracking, no backend — the extension never phones home.
 - **Export all sessions (JSON)** in Options downloads your sessions for backup/evaluation. Your API key is structurally excluded from the export.
 
@@ -74,7 +76,8 @@ Plain JavaScript only — no frameworks, no bundler, no backend. MV3 with two wo
 | `src/analyzer.js` | Gemini prompt builder + strict JSON response validation |
 | `src/content.js` | Cat mascot UI, result panel, console helpers |
 | `src/background.js` | Service worker: Gemini calls with your key (keys never enter page context) |
-| `src/options.html` / `src/options.js` | Key/model settings, test-key, export, erase-all |
+| `src/options.html` / `src/options.js` | Key/model settings, test-key, export, erase-all, My Analytics dashboard |
+| `src/stats.js` | Pure dashboard aggregation + mistake-step keyword classifier |
 | `src/eval.js` + `scripts/eval.js` | M5 accuracy-gate harness (label parsing, ±1 scoring, CLI) |
 
 Run the tests (Node `node:test`, no dependencies):
