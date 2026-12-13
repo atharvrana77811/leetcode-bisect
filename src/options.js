@@ -55,7 +55,7 @@ function addAnalyticsBar(label, count, maxCount) {
   row.className = "bar-row";
   const labelEl = document.createElement("div");
   labelEl.className = "bar-label";
-  labelEl.textContent = `${label} — ${count} times`;
+  labelEl.textContent = `${label} — ${count} time${count === 1 ? "" : "s"}`;
   const track = document.createElement("div");
   track.className = "bar-track";
   const fill = document.createElement("div");
@@ -178,7 +178,9 @@ async function renderAnalytics() {
   if (stats.mostFailedProblems.length > 0) {
     addAnalyticsHeading("Questions you fail most");
     for (const entry of stats.mostFailedProblems) {
-      addAnalyticsLine(`- ${displayName(entry.problemSlug)}: failed ${entry.failingSessions} times`);
+      addAnalyticsLine(
+        `- ${displayName(entry.problemSlug)}: failed ${entry.failingSessions} time${entry.failingSessions === 1 ? "" : "s"}`
+      );
     }
   }
 
