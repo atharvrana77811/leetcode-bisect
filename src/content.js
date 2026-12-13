@@ -37,6 +37,9 @@
   let recorder = null;
   let activeSlug = null;
   let contextCaptureTimer = null;
+  // Sequential analysis state: errors already shown for one session+verdict.
+  // Cat click resets it (fresh first error); panel Next button continues it.
+  let analysisSequence = null;
 
   function persistSession(session, snapshot, verdict) {
     STORAGE.upsertSession(session)
@@ -290,7 +293,8 @@
     };
   }
 
-  async function handleAnalyzeClick() {
+  async function handleAnalyzeClick(options) {
+    const continueSequence = Boolean(options && options.continueSequence);
     const slug = activeSlug || SELECTORS.extractProblemSlug(window.location.pathname);
     if (!slug) return;
     setMascotState("thinking");
@@ -313,6 +317,15 @@
       return;
     }
 
+    const sequenceKey = `${target.session.id}:${target.failingVerdict.submissionId || target.failingVerdict.verdict}:${target.failingVerdict.snapshotIndex ?? "?"}`;
+    if (
+      !continueSequence ||
+      !analysisSequence ||
+      analysisSequence.key !== sequenceKey
+    ) {
+      analysisSequence = { key: sequenceKey, excludedIndices: [] };
+    }
+
     const domContext = readProblemContext(slug);
     const { promptText, validIndices } = ANALYZER.buildAnalysisPrompt({
       // DOM may be unmounted on /submissions/.../; fall back to context stored on the session.
@@ -320,6 +333,7 @@
       statement: domContext.statement || target.session.problemStatement || "",
       session: target.session,
       failingVerdict: target.failingVerdict,
+      excludeIndices: [...analysisSequence.excludedIndices],
     });
 
     if (validIndices.length === 0) {
@@ -367,15 +381,40 @@
       return;
     }
 
-    setMascotState("happy");
     const r = response.result;
     console.log("[leetcode-bisect] analysis", r);
+
+    if (r.first_bad_snapshot_index === -1) {
+      setMascotState("happy");
+      renderPanel((panel) => {
+        const msg = document.createElement("p");
+        msg.textContent = "No further distinct error found in this timeline.";
+        panel.appendChild(msg);
+      });
+      return;
+    }
+
+    setMascotState("happy");
     renderPanel((panel) => {
       renderTextLine(panel, "First bad snapshot", `#${r.first_bad_snapshot_index}`);
       renderTextLine(panel, "Confidence", r.confidence);
       renderTextLine(panel, "Why it is wrong", r.why_it_is_wrong);
       renderTextLine(panel, "What to do instead", r.what_to_do_instead);
+
+      const nextBtn = document.createElement("button");
+      nextBtn.type = "button";
+      nextBtn.textContent = "Next error →";
+      nextBtn.style.marginTop = "10px";
+      nextBtn.style.padding = "6px 12px";
+      nextBtn.style.cursor = "pointer";
+      nextBtn.addEventListener("click", () =>
+        handleAnalyzeClick({ continueSequence: true })
+      );
+      panel.appendChild(nextBtn);
     });
+    if (!analysisSequence.excludedIndices.includes(r.first_bad_snapshot_index)) {
+      analysisSequence.excludedIndices.push(r.first_bad_snapshot_index);
+    }
   }
 
   // Original hand-coded SVG cat (black cat peeking over an edge, big green

@@ -79,7 +79,11 @@ var LC_BISECT_ANALYZER = (() => {
     failingVerdict,
     maxSnapshots = DEFAULT_MAX_SNAPSHOTS,
     maxStatementChars = DEFAULT_MAX_STATEMENT_CHARS,
+    excludeIndices = [],
   }) {
+    const excluded = (Array.isArray(excludeIndices) ? excludeIndices : []).filter(
+      (i) => Number.isInteger(i) && i >= 0
+    );
     const selectedSnapshots = selectMeaningfulSnapshots(session?.snapshots, maxSnapshots);
     const omittedSnapshotCount =
       meaningfulSnapshots(session?.snapshots).length - selectedSnapshots.length;
@@ -119,6 +123,19 @@ var LC_BISECT_ANALYZER = (() => {
       "## Failing Submission / Run",
       formatFailingVerdict(failingVerdict),
       "",
+      ...(excluded.length > 0
+        ? [
+            "## Already Reported Errors (do not repeat these)",
+            `Snapshot indices already shown to the user as distinct bugs: ${excluded
+              .map((i) => `#${i}`)
+              .join(", ")}.`,
+            "Find the NEXT distinct bug, in a snapshot NOT in that list, in chronological order. " +
+              "If there is no further distinct bug in this timeline, return first_bad_snapshot_index -1, " +
+              'why_it_is_wrong "No further distinct error found in this timeline.", ' +
+              'what_to_do_instead "No further change suggested from this timeline.", confidence 1.',
+            "",
+          ]
+        : []),
       "## Output Format",
       "Return strict JSON matching this exact shape:",
       "{",
@@ -180,7 +197,13 @@ var LC_BISECT_ANALYZER = (() => {
       };
     }
 
-    if (Array.isArray(validIndices) && validIndices.length > 0 && !validIndices.includes(idx)) {
+    // -1 is the "no further distinct error" sentinel for sequential Next-error calls.
+    if (
+      idx !== -1 &&
+      Array.isArray(validIndices) &&
+      validIndices.length > 0 &&
+      !validIndices.includes(idx)
+    ) {
       return {
         ok: false,
         error: `first_bad_snapshot_index (${idx}) is not in valid snapshot indices [${validIndices.join(", ")}].`,

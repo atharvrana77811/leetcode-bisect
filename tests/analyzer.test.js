@@ -93,6 +93,54 @@ test("buildAnalysisPrompt includes problem, initialCode, diffs, and failingCase"
   assert.ok(req.generationConfig.responseJsonSchema.required.includes("first_bad_snapshot_index"));
 });
 
+test("buildAnalysisPrompt with excludeIndices asks for the next distinct error or -1", () => {
+  const session = {
+    problemSlug: "two-sum",
+    language: "cpp",
+    initialCode: "class Solution {};",
+    snapshots: [
+      { index: 0, diff: "@@ -1 +1 @@\n+a", linesAdded: 1, linesRemoved: 0 },
+      { index: 1, diff: "@@ -1 +1 @@\n+b", linesAdded: 1, linesRemoved: 0 },
+    ],
+    verdicts: [],
+  };
+  const { promptText } = buildAnalysisPrompt({
+    title: "T",
+    statement: "S",
+    session,
+    failingVerdict: null,
+    excludeIndices: [0, 2, -1, "x"],
+  });
+  assert.match(promptText, /Already Reported Errors/);
+  assert.match(promptText, /#0, #2/);
+  assert.match(promptText, /first_bad_snapshot_index -1/);
+});
+
+test("parseAndValidateAnalysis accepts -1 no-further-error sentinel outside validIndices", () => {
+  const parsed = parseAndValidateAnalysis(
+    JSON.stringify({
+      first_bad_snapshot_index: -1,
+      why_it_is_wrong: "No further distinct error found in this timeline.",
+      what_to_do_instead: "No further change suggested from this timeline.",
+      confidence: 1,
+    }),
+    [0, 1, 2]
+  );
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.result.first_bad_snapshot_index, -1);
+
+  const emptyWhy = parseAndValidateAnalysis(
+    JSON.stringify({
+      first_bad_snapshot_index: -1,
+      why_it_is_wrong: " ",
+      what_to_do_instead: "x",
+      confidence: 1,
+    }),
+    [0]
+  );
+  assert.equal(emptyWhy.ok, false);
+});
+
 test("parseAndValidateAnalysis accepts valid JSON and strips accidental fences", () => {
   const raw =
     '```json\n{"first_bad_snapshot_index": 1, "why_it_is_wrong": "Used = instead of -", "what_to_do_instead": "Use target - closest", "confidence": 0.92}\n```';
