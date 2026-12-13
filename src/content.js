@@ -293,6 +293,37 @@
     };
   }
 
+  function normalizeBugText(text) {
+    return String(text || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9 ]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  // Same snapshot is allowed again only for a genuinely different bug:
+  // treat as a repeat when explanations are near-identical (high token overlap).
+  function isSameBugAsShown(result, shownBugs) {
+    const shown = Array.isArray(shownBugs) ? shownBugs : [];
+    const currentText = normalizeBugText(result?.why_it_is_wrong);
+    const currentTokens = new Set(currentText.split(" ").filter(Boolean));
+    return shown.some((bug) => {
+      if (!bug || bug.index !== result?.first_bad_snapshot_index) return false;
+      const shownText = normalizeBugText(bug.why);
+      if (!currentText || !shownText) return true;
+      if (currentText === shownText || currentText.includes(shownText) || shownText.includes(currentText)) {
+        return true;
+      }
+      const shownTokens = new Set(shownText.split(" ").filter(Boolean));
+      let intersection = 0;
+      for (const token of currentTokens) {
+        if (shownTokens.has(token)) intersection += 1;
+      }
+      const union = new Set([...currentTokens, ...shownTokens]).size;
+      return union > 0 && intersection / union >= 0.75;
+    });
+  }
+
   async function handleAnalyzeClick(options) {
     const continueSequence = Boolean(options && options.continueSequence);
     const slug = activeSlug || SELECTORS.extractProblemSlug(window.location.pathname);
@@ -323,7 +354,7 @@
       !analysisSequence ||
       analysisSequence.key !== sequenceKey
     ) {
-      analysisSequence = { key: sequenceKey, excludedIndices: [] };
+      analysisSequence = { key: sequenceKey, excludedBugs: [] };
     }
 
     const domContext = readProblemContext(slug);
@@ -333,7 +364,7 @@
       statement: domContext.statement || target.session.problemStatement || "",
       session: target.session,
       failingVerdict: target.failingVerdict,
-      excludeIndices: [...analysisSequence.excludedIndices],
+      excludeBugs: analysisSequence.excludedBugs.map((bug) => ({ ...bug })),
     });
 
     if (validIndices.length === 0) {
@@ -384,9 +415,10 @@
     const r = response.result;
     console.log("[leetcode-bisect] analysis", r);
 
-    // Never loop: a repeated index means the model ignored the exclusion list.
+    // Never loop: repeating the same bug (same snapshot, near-identical
+    // explanation) means the model ignored the exclusion list.
     const alreadyShown =
-      analysisSequence && analysisSequence.excludedIndices.includes(r.first_bad_snapshot_index);
+      analysisSequence && isSameBugAsShown(r, analysisSequence.excludedBugs);
     // Observed live: the model sometimes concludes "return -1 / no other bug"
     // in its reasoning text while still emitting a real index. Trust that text.
     const modelSaysNoFurther =
@@ -420,9 +452,10 @@
       );
       panel.appendChild(nextBtn);
     });
-    if (!analysisSequence.excludedIndices.includes(r.first_bad_snapshot_index)) {
-      analysisSequence.excludedIndices.push(r.first_bad_snapshot_index);
-    }
+    analysisSequence.excludedBugs.push({
+      index: r.first_bad_snapshot_index,
+      why: r.why_it_is_wrong,
+    });
     if (typeof STORAGE.appendAnalysis === "function") {
       STORAGE.appendAnalysis({
         sessionId: target.session.id,

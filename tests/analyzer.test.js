@@ -117,7 +117,7 @@ test("buildAnalysisPrompt excludes snapshots after the failing verdict's submitt
   assert.doesNotMatch(promptText, /Snapshot #3/);
 });
 
-test("buildAnalysisPrompt with excludeIndices asks for the next distinct error or -1", () => {
+test("buildAnalysisPrompt with excludeBugs asks for the next distinct error or -1", () => {
   const session = {
     problemSlug: "two-sum",
     language: "cpp",
@@ -133,10 +133,17 @@ test("buildAnalysisPrompt with excludeIndices asks for the next distinct error o
     statement: "S",
     session,
     failingVerdict: null,
-    excludeIndices: [0, 2, -1, "x"],
+    excludeBugs: [
+      { index: 0, why: "loop starts at 1" },
+      { index: 2, why: "target plus one" },
+      { index: -1, why: "ignored" },
+      "x",
+    ],
   });
   assert.match(promptText, /Already Reported Errors/);
-  assert.match(promptText, /#0, #2/);
+  assert.match(promptText, /Snapshot #0: loop starts at 1/);
+  assert.match(promptText, /Snapshot #2: target plus one/);
+  assert.match(promptText, /genuinely different second bug/);
   assert.match(promptText, /MUST return first_bad_snapshot_index -1/);
   assert.match(promptText, /Never return a snapshot index you believe is correct/);
 });

@@ -79,11 +79,19 @@ var LC_BISECT_ANALYZER = (() => {
     failingVerdict,
     maxSnapshots = DEFAULT_MAX_SNAPSHOTS,
     maxStatementChars = DEFAULT_MAX_STATEMENT_CHARS,
-    excludeIndices = [],
+    excludeBugs = [],
   }) {
-    const excluded = (Array.isArray(excludeIndices) ? excludeIndices : []).filter(
-      (i) => Number.isInteger(i) && i >= 0
-    );
+    // Entries: { index, why } (a bare integer is accepted, with no description).
+    // Exclusion is by bug identity, not snapshot alone: one snapshot can
+    // introduce two distinct bugs, and the second must remain reportable.
+    const excluded = [];
+    for (const entry of Array.isArray(excludeBugs) ? excludeBugs : []) {
+      if (Number.isInteger(entry) && entry >= 0) {
+        excluded.push({ index: entry, why: "" });
+      } else if (entry && Number.isInteger(entry.index) && entry.index >= 0) {
+        excluded.push({ index: entry.index, why: String(entry.why || "").slice(0, 160) });
+      }
+    }
     // Only edits up to the submitted snapshot can have caused this verdict;
     // later fixing edits (made while reading the answer) must not pollute the timeline.
     const verdictCutoff = Number.isInteger(failingVerdict?.snapshotIndex)
@@ -137,10 +145,11 @@ var LC_BISECT_ANALYZER = (() => {
       ...(excluded.length > 0
         ? [
             "## Already Reported Errors (do not repeat these)",
-            `Snapshot indices already shown to the user as distinct bugs: ${excluded
-              .map((i) => `#${i}`)
-              .join(", ")}.`,
-            "Find the NEXT distinct bug, in a snapshot NOT in that list, in chronological order. " +
+            "Bugs already shown to the user (do not repeat the same bug, even paraphrased):",
+            ...excluded.map(
+              (bug) => `- Snapshot #${bug.index}${bug.why ? `: ${bug.why}` : ""}`
+            ),
+            "Find the NEXT distinct bug in chronological order. It may be in a snapshot already listed ONLY IF that snapshot introduced a genuinely different second bug that is not described above. " +
               "If there is no further distinct bug in this timeline, you MUST return first_bad_snapshot_index -1, " +
               'why_it_is_wrong "No further distinct error found in this timeline.", ' +
               'what_to_do_instead "No further change suggested from this timeline.", confidence 1. ' +
