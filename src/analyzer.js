@@ -141,9 +141,11 @@ var LC_BISECT_ANALYZER = (() => {
               .map((i) => `#${i}`)
               .join(", ")}.`,
             "Find the NEXT distinct bug, in a snapshot NOT in that list, in chronological order. " +
-              "If there is no further distinct bug in this timeline, return first_bad_snapshot_index -1, " +
+              "If there is no further distinct bug in this timeline, you MUST return first_bad_snapshot_index -1, " +
               'why_it_is_wrong "No further distinct error found in this timeline.", ' +
-              'what_to_do_instead "No further change suggested from this timeline.", confidence 1.',
+              'what_to_do_instead "No further change suggested from this timeline.", confidence 1. ' +
+              "Never return a snapshot index you believe is correct, and never return an excluded index. " +
+              "Keep why_it_is_wrong to one short factual paragraph about the NEXT bug only; do not narrate your reasoning process.",
             "",
           ]
         : []),

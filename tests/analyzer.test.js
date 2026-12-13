@@ -137,7 +137,8 @@ test("buildAnalysisPrompt with excludeIndices asks for the next distinct error o
   });
   assert.match(promptText, /Already Reported Errors/);
   assert.match(promptText, /#0, #2/);
-  assert.match(promptText, /first_bad_snapshot_index -1/);
+  assert.match(promptText, /MUST return first_bad_snapshot_index -1/);
+  assert.match(promptText, /Never return a snapshot index you believe is correct/);
 });
 
 test("parseAndValidateAnalysis accepts -1 no-further-error sentinel outside validIndices", () => {

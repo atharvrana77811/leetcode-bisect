@@ -387,7 +387,12 @@
     // Never loop: a repeated index means the model ignored the exclusion list.
     const alreadyShown =
       analysisSequence && analysisSequence.excludedIndices.includes(r.first_bad_snapshot_index);
-    if (r.first_bad_snapshot_index === -1 || alreadyShown) {
+    // Observed live: the model sometimes concludes "return -1 / no other bug"
+    // in its reasoning text while still emitting a real index. Trust that text.
+    const modelSaysNoFurther =
+      typeof r.why_it_is_wrong === "string" &&
+      /return -1|no further distinct|no other distinct bug/i.test(r.why_it_is_wrong);
+    if (r.first_bad_snapshot_index === -1 || alreadyShown || modelSaysNoFurther) {
       setMascotState("happy");
       renderPanel((panel) => {
         const msg = document.createElement("p");
