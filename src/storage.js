@@ -112,14 +112,14 @@ var LC_BISECT_STORAGE = (() => {
   function enqueueWrite(key, task) {
     const prev = writeQueues.get(key) || Promise.resolve();
     const next = prev.then(task, task);
-    writeQueues.set(
-      key,
-      next.finally(() => {
-        if (writeQueues.get(key) === next) {
-          writeQueues.delete(key);
-        }
-      })
-    );
+    // Keep the queue chain settled even if a write rejects (no unhandled
+    // rejection), and clean the map entry once this chain is the tail.
+    const tracked = next
+      .catch(() => {})
+      .then(() => {
+        if (writeQueues.get(key) === tracked) writeQueues.delete(key);
+      });
+    writeQueues.set(key, tracked);
     return next;
   }
 

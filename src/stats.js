@@ -30,7 +30,7 @@ var LC_BISECT_STATS = (() => {
     ],
     [
       "wrong condition",
-      ["condition", "comparison", "instead of <", "instead of >", "instead of <==", "instead of >=", "== instead", "logic of"],
+      ["condition", "comparison", "instead of <", "instead of >", "instead of <=", "instead of >=", "== instead", "logic of"],
     ],
     [
       "wrong variable / name",

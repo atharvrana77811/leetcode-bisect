@@ -70,6 +70,27 @@ test("sets baseline without creating a fake diff for initial template load", () 
   assert.equal(updates.at(-1).snap, null);
 });
 
+test("non-empty init baseline cancels a stale empty-init timer", () => {
+  const clock = createFakeClock();
+  const rec = createSessionRecorder({
+    problemSlug: "two-sum",
+    diffLib,
+    now: clock.now,
+    scheduleTimer: clock.scheduleTimer,
+    clearTimer: clock.clearTimer,
+  });
+
+  rec.handleCodeUpdate("", "cpp", "init");
+  // Simulates a model swap/re-init before the empty-init debounce fires.
+  rec.handleCodeUpdate("int solve() { return 0; }", "cpp", "init");
+  assert.equal(rec.getSession().initialCode, "int solve() { return 0; }");
+
+  clock.advanceBy(5000);
+  const session = rec.getSession();
+  assert.equal(session.snapshots.length, 0);
+  assert.equal(session.initialCode, "int solve() { return 0; }");
+});
+
 test("debounces rapid typing into one snapshot after 2s pause", () => {
   const clock = createFakeClock();
   const rec = createSessionRecorder({

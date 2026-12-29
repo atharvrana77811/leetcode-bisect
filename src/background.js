@@ -114,7 +114,7 @@ async function requestGeminiModel(model, apiKey, body) {
       ok: false,
       model,
       status: response.status,
-      transient: false,
+      transient: LC_BISECT_ANALYZER.isTransientGeminiFailure(response.status, null),
       error: `Gemini returned HTTP ${response.status} (non-JSON).`,
     };
   }

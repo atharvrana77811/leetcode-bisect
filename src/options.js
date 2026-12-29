@@ -20,7 +20,7 @@ const statusEl = document.getElementById("status");
 let hasSavedKey = false;
 
 function syncKeyPlaceholder() {
-  apiKeyInput.placeholder = hasSavedKey ? "Saved key (type to replace it)" : "AIza...";
+  apiKeyInput.placeholder = hasSavedKey ? "Saved key (type to replace it)" : "AIza... or AQ...";
 }
 
 function selectedModel() {
@@ -240,6 +240,70 @@ saveBtn.addEventListener("click", async () => {
   showStatus(typedKey ? `Saved (model: ${model}).` : "Saved without API key.");
 });
 
+async function requestKeyTest(model, apiKey) {
+  let response;
+  try {
+    response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: "Reply with OK" }] }],
+          generationConfig: { maxOutputTokens: 8 },
+        }),
+      }
+    );
+  } catch (err) {
+    return { ok: false, transient: false, error: `Network error: ${err.message}` };
+  }
+  if (response.ok) return { ok: true, model };
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    data = null;
+  }
+  const message =
+    data?.error?.message || response.statusText || `HTTP ${response.status}`;
+  const transient =
+    typeof LC_BISECT_ANALYZER !== "undefined"
+      ? LC_BISECT_ANALYZER.isTransientGeminiFailure(response.status, data)
+      : response.status === 429 || response.status >= 500;
+  return {
+    ok: false,
+    transient,
+    error: `${message} (HTTP ${response.status})`,
+  };
+}
+
+// Mirrors background.js: retry the primary model once on capacity errors, then
+// try the other preset model so a busy model doesn't make a valid key look bad.
+async function testKeyWithFallback(apiKey, model) {
+  const order =
+    typeof LC_BISECT_ANALYZER !== "undefined"
+      ? LC_BISECT_ANALYZER.getModelAttemptOrder(model)
+      : [model];
+  let lastError = "Unknown error";
+  for (let i = 0; i < order.length; i += 1) {
+    const candidate = order[i];
+    const attempts = i === 0 ? 2 : 1;
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      const result = await requestKeyTest(candidate, apiKey);
+      if (result.ok) return { ok: true, model: candidate };
+      lastError = result.error;
+      if (!result.transient) return { ok: false, error: lastError };
+      if (attempt < attempts - 1) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+    }
+  }
+  return {
+    ok: false,
+    error: `${lastError}. Both Gemini models appear busy; try again in a moment`,
+  };
+}
+
 testBtn.addEventListener("click", async () => {
   try {
     const typedKey = apiKeyInput.value.trim();
@@ -253,27 +317,16 @@ testBtn.addEventListener("click", async () => {
     }
     const model = selectedModel();
     showStatus("Testing key...");
-    // Same verified generateContent endpoint as background.js, with a tiny prompt.
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-        body: JSON.stringify({ contents: [{ parts: [{ text: "Reply with OK" }] }] }),
-      }
-    );
-    if (response.ok) {
-      showStatus(`Key works. Model ${model} responded.`);
+    const result = await testKeyWithFallback(apiKey, model);
+    if (result.ok) {
+      showStatus(
+        result.model === model
+          ? `Key works. Model ${result.model} responded.`
+          : `Key works. ${model} was busy, so ${result.model} responded.`
+      );
       return;
     }
-    let detail = `HTTP ${response.status}`;
-    try {
-      const data = await response.json();
-      if (data?.error?.message) detail += `: ${data.error.message}`;
-    } catch {
-      // Keep the HTTP status detail.
-    }
-    showStatus(`Key test failed (${detail}). Check the key and model, then try again.`);
+    showStatus(`Key test failed (${result.error}). Check the key and model, then try again.`);
   } catch (err) {
     showStatus(`Key test failed: ${err.message}`);
   }
@@ -370,6 +423,10 @@ eraseBtn.addEventListener("click", async () => {
 
     const prefix =
       typeof LC_BISECT_STORAGE !== "undefined" ? LC_BISECT_STORAGE.KEY_PREFIX : "lc_bisect_problem:";
+    const cachePrefix =
+      typeof LC_BISECT_STORAGE !== "undefined"
+        ? LC_BISECT_STORAGE.ACTIVE_CACHE_PREFIX
+        : "lc_bisect_active:";
     const all = await chrome.storage.local.get(null);
     const problemKeys = Object.keys(all || {}).filter((k) => k.startsWith(prefix));
     const sessionCount = problemKeys.reduce(
@@ -379,6 +436,13 @@ eraseBtn.addEventListener("click", async () => {
     const analysisCount = Array.isArray(all[ANALYSES_KEY]) ? all[ANALYSES_KEY].length : 0;
 
     await chrome.storage.local.remove([...problemKeys, KEY_STORAGE, ANALYSES_KEY]);
+    if (chrome.storage.session?.get) {
+      const sessionAll = await chrome.storage.session.get(null);
+      const cacheKeys = Object.keys(sessionAll || {}).filter((k) =>
+        k.startsWith(cachePrefix)
+      );
+      if (cacheKeys.length > 0) await chrome.storage.session.remove(cacheKeys);
+    }
     apiKeyInput.value = "";
     hasSavedKey = false;
     syncKeyPlaceholder();

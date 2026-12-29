@@ -174,12 +174,19 @@ var LC_BISECT_ANALYZER = (() => {
     const verdictCutoff = Number.isInteger(failingVerdict?.snapshotIndex)
       ? failingVerdict.snapshotIndex
       : null;
-    const timelineSnapshots =
-      verdictCutoff === null
-        ? session?.snapshots
-        : (Array.isArray(session?.snapshots) ? session.snapshots : []).filter(
-            (s) => s && typeof s.index === "number" && s.index <= verdictCutoff
-          );
+    const verdictTime = Number.isFinite(failingVerdict?.timestamp)
+      ? failingVerdict.timestamp
+      : null;
+    const allSessionSnapshots = Array.isArray(session?.snapshots) ? session.snapshots : [];
+    const timelineSnapshots = allSessionSnapshots.filter((s) => {
+      if (!s || typeof s.index !== "number") return false;
+      if (verdictCutoff !== null) return s.index <= verdictCutoff;
+      // Old/manual verdicts may lack snapshotIndex; fall back to timestamp cutoff.
+      if (verdictTime !== null) {
+        return !Number.isFinite(s.timestamp) || s.timestamp <= verdictTime;
+      }
+      return true;
+    });
     const allMeaningful = meaningfulSnapshots(timelineSnapshots);
     const selectedSnapshots = selectMeaningfulSnapshots(allMeaningful, maxSnapshots);
     const omittedSnapshotCount = allMeaningful.length - selectedSnapshots.length;

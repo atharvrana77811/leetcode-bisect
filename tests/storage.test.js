@@ -136,6 +136,31 @@ test("writeBatch performs one storageArea.set call for multiple keys", async () 
   assert.deepEqual(await storageArea.get(null), { a: 1, b: 2 });
 });
 
+test("write queue recovers after a rejected write without leaking the queue entry", async () => {
+  const base = createMockStorageArea();
+  let shouldFail = true;
+  const storageArea = {
+    ...base,
+    async set(obj) {
+      if (shouldFail) {
+        shouldFail = false;
+        throw new Error("QUOTA_BYTES exceeded");
+      }
+      return base.set(obj);
+    },
+  };
+
+  await assert.rejects(
+    () => upsertSession({ id: "s1", problemSlug: "two-sum", snapshots: [] }, { storageArea }),
+    /QUOTA_BYTES/
+  );
+  await upsertSession({ id: "s2", problemSlug: "two-sum", snapshots: [] }, { storageArea });
+
+  const list = await getProblemSessions("two-sum", { storageArea });
+  assert.equal(list.length, 1);
+  assert.equal(list[0].id, "s2");
+});
+
 test("getAllProblemSessions returns sessions grouped by problem slug", async () => {
   const storageArea = createMockStorageArea();
   await upsertSession({ id: "s1", problemSlug: "two-sum", snapshots: [] }, { storageArea });

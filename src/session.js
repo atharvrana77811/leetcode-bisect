@@ -158,6 +158,11 @@ var LC_BISECT_SESSION = (() => {
 
       // If Monaco already mounted with non-empty starter code on init, set baseline right away.
       if (session.initialCode === null && reason === "init" && code.length > 0) {
+        // Drop any earlier pending empty-init timer so it cannot commit stale code later.
+        cancelTimer();
+        hasPending = false;
+        pendingCode = null;
+        pendingLanguage = nextLanguage || session.language;
         session.initialCode = code;
         session.language = nextLanguage || session.language;
         lastCommittedCode = code;

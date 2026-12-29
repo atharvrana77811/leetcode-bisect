@@ -466,7 +466,7 @@
   async function sendExtensionMessage(message) {
     if (!runtimeAvailable()) {
       throw new Error(
-        "Extension API is unavailable in this page context. Reload LeetCode Bisect in brave://extensions, then refresh this LeetCode tab."
+        "Extension API is unavailable in this page context. Reload LeetCode Bisect on the browser's extensions page, then refresh this LeetCode tab."
       );
     }
     try {
@@ -517,14 +517,14 @@
       ol.appendChild(step1);
 
       const step2 = document.createElement("li");
-      step2.textContent = "Copy the key (starts with AIza...).";
+      step2.textContent = "Copy the key (usually starts with AIza... or AQ...).";
       ol.appendChild(step2);
 
       const step3 = document.createElement("li");
       step3.textContent = "Paste it here — it is tested automatically:";
       const input = document.createElement("input");
       input.type = "password";
-      input.placeholder = "AIza...";
+      input.placeholder = "Paste Gemini API key";
       input.autocomplete = "off";
       input.style.cssText =
         "display:block;width:100%;box-sizing:border-box;margin-top:6px;padding:6px 8px;background:#111;color:#f0f0f0;border:1px solid #666;border-radius:4px;";
@@ -709,9 +709,23 @@
     }, SLOW_RESPONSE_MS);
 
     tryCaptureProblemContext(slug);
-    const target = complexityOnly
-      ? await findAcceptedSessionToAnalyze(slug)
-      : await findSessionToAnalyze(slug);
+    let target;
+    try {
+      target = complexityOnly
+        ? await findAcceptedSessionToAnalyze(slug)
+        : await findSessionToAnalyze(slug);
+    } catch (err) {
+      if (token !== analysisToken) return;
+      renderPanel((panel) => {
+        const msg = document.createElement("p");
+        msg.textContent = `Could not read saved sessions: ${err?.message || String(err)}`;
+        panel.appendChild(msg);
+      });
+      setMascotState("sad", { disabled: true, title: "Click to try again" });
+      finishAnalysis(token);
+      refreshMascotState();
+      return;
+    }
     if (token !== analysisToken) return;
     if (!target) {
       renderPanel((panel) => {

@@ -126,6 +126,28 @@ test("buildAnalysisPrompt excludes snapshots after the failing verdict's submitt
   assert.doesNotMatch(promptText, /Snapshot #3/);
 });
 
+test("buildAnalysisPrompt falls back to verdict timestamp when snapshotIndex is missing", () => {
+  const session = {
+    problemSlug: "two-sum",
+    language: "cpp",
+    initialCode: "class Solution {};",
+    snapshots: [
+      { index: 0, timestamp: 100, diff: "@@ -1 +1 @@\n+a", linesAdded: 1, linesRemoved: 0 },
+      { index: 1, timestamp: 200, diff: "@@ -1 +1 @@\n+b", linesAdded: 1, linesRemoved: 0 },
+      { index: 2, timestamp: 300, diff: "@@ -1 +1 @@\n+c", linesAdded: 1, linesRemoved: 0 },
+    ],
+    verdicts: [],
+  };
+  const { validIndices, promptText } = buildAnalysisPrompt({
+    title: "T",
+    statement: "S",
+    session,
+    failingVerdict: { verdict: "Wrong Answer", snapshotIndex: null, timestamp: 250 },
+  });
+  assert.deepEqual(validIndices, [0, 1]);
+  assert.doesNotMatch(promptText, /Snapshot #2/);
+});
+
 test("buildAnalysisPrompt with excludeBugs asks for the next distinct error or -1", () => {
   const session = {
     problemSlug: "two-sum",
@@ -296,6 +318,7 @@ test("isTransientGeminiFailure distinguishes capacity spikes from auth/request e
     true
   );
   assert.equal(isTransientGeminiFailure(429, { error: { status: "RESOURCE_EXHAUSTED" } }), true);
+  assert.equal(isTransientGeminiFailure(502, null), true);
   assert.equal(
     isTransientGeminiFailure(400, { error: { status: "INVALID_ARGUMENT", message: "API key not valid" } }),
     false
