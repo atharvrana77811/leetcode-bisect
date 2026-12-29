@@ -1,116 +1,403 @@
-# LeetCode Bisect
+<div align="center">
 
-A Chrome extension that records your LeetCode coding sessions and, when a submission fails, pinpoints **the first edit that broke your solution** — then explains what went wrong and what to do instead.
+<h1>LeetCode Bisect</h1>
 
-Meet the cat: a black-cat cartoon sits near the Run/Submit buttons (its spot changes per problem). It quietly watches you solve. When your code fails, **click the cat** and it tells you where you went wrong.
+**Find the exact edit that broke your solution.**
 
-## How it works
+A Chrome extension that quietly records your LeetCode coding sessions and, when your submission fails, uses your own Gemini API key to pinpoint the first bad edit — then explains why it is wrong, what to do instead, and the optimal complexity.
 
-1. You solve normally on LeetCode. The extension silently records debounced edit snapshots (diffs) of your code.
-2. LeetCode Run/Submit verdicts are captured passively (fetch + XHR interception), including the failing test case and Accepted runtime/memory percentiles.
-3. You click the cat → your edit timeline + failing case are sent to Google Gemini → you get:
-   - **First bad snapshot:** the earliest edit that introduced the bug
-   - **Why it is wrong:** what that edit broke
-   - **What to do instead:** the specific fix
-   - **Optimal approach:** one-line known optimal complexity/technique
+[How it works](#how-it-works) · [Install](#installation) · [Setup](#setup-gemini-api-key-byok) · [Usage](#using-the-extension) · [Troubleshooting](#troubleshooting) · [Development](#development)
 
-Extra cat moments beyond failed submits:
+</div>
 
-- **Accepted but slow?** After an Accepted submit, the panel shows runtime/memory percentiles. If either is in the bottom 30%, it flags a one-line heuristic hint and offers **Which edit made it slower?** (complexity bisect, same snapshot history, no extra API call until you click).
-- **TLE complexity bisect:** Time Limit Exceeded verdicts automatically use the complexity analyzer prompt (which edit made it too slow, with the optimal complexity).
-- **Mistake-pattern coaching:** saved answers drive an inline line like "This is your 4th off-by-one this week."
-- **Cat states:** sleeping (greyed out when there is no failing verdict — never a dead click), key (missing BYOK key, click opens the 3-step inline setup with auto-test on paste), idle → thinking → slow (after 8s, one-click switch to `gemini-3.5-flash-lite`) → happy / sad.
+---
 
-**My Analytics** (Options page) tallies your history: sessions/solved rate, verdict breakdown, most-failed problems, where your code usually first breaks, and — from saved cat answers — your most frequent mistake steps (off-by-one/bounds, wrong condition, syntax, etc.). Mistake-step categories are a transparent keyword estimate from the cat's explanations, not ground truth.
+## What is LeetCode Bisect?
 
-## Demo
+When a LeetCode solution fails, the hard part is usually not the final error message — it is figuring out **which edit introduced the bug**. You may have tried three approaches and made ten small changes, and now the code is broken somewhere in the middle.
 
-![Demo: cat watches code, code fails, click cat for first-bad-edit answer](docs/demo.gif)
+LeetCode Bisect watches your Monaco editor locally while you solve. It saves debounced snapshots of your edits and passively captures the result of every Run and Submit. When you ask for help, it sends your edit timeline, problem context, and the failing test case to Google Gemini (using **your own free API key**) and returns:
 
-*Animated demo (illustrated, not a screen recording): the cat watches, the submission fails, and clicking the cat returns the first bad edit plus the fix.*
+| Output | Meaning |
+| --- | --- |
+| **First bad snapshot** | The earliest edit that introduced the bug |
+| **Why it is wrong** | A short explanation tied to the failing case |
+| **What to do instead** | A concrete fix or reasoning change |
+| **Optimal approach** | The expected time/space complexity and technique |
+| **Next error →** | Walk through additional distinct bugs in the same timeline |
 
-## Install (developer mode)
+The cat mascot sits next to the Run/Submit buttons and changes state based on what is happening: sleeping, waiting for a key, idle, thinking, slow, happy, or sad.
 
-Currently distributed as unpacked source (not yet on the Chrome Web Store):
+![Demo: the cat watches code, the submission fails, and clicking the cat returns the first bad edit and fix](docs/demo.gif)
 
-1. Clone/download this repo.
-2. Open `chrome://extensions`, enable **Developer mode**.
-3. Click **Load unpacked** and select this folder.
-4. Reload any LeetCode problem tab — the cat appears next to Run/Submit.
+> The demo is an illustrated animation, not a screen recording.
 
-## Setup: your own Gemini API key (BYOK)
+---
 
-Each user brings their own free Gemini API key — there is no server and no shared key:
+## Features
 
-1. Easiest: click the cat on LeetCode. If no key is saved, it opens a 3-step inline walkthrough right in the panel: **Open AI Studio → copy key → paste here**. Pasting auto-tests the key and shows a green checkmark only when it works (the key is saved only after a successful test).
-2. Or open the extension **Options** page (Details → Extension options), paste the key, **Save**, then **Test Key**.
-3. Default model is `gemini-3.5-flash-lite` (fast, ~2s per answer in live testing). `gemini-3.8-flash` is available in the dropdown as a slower alternative, or enter a custom model ID. If an answer takes >8s, the panel offers a one-click switch back to lite. If a model hits a temporary capacity error (e.g. “experiencing high demand”), the extension retries once and then automatically falls back to the other preset model for that request; if both are busy, the panel shows a **Try again** button.
+- **Passive session recording** — captures debounced code snapshots with compact line diffs; no manual saving.
+- **Verdict capture** — passively observes fetch and XHR responses for Run/Submit results, including failing input, expected output, actual output, errors, and Accepted runtime/memory percentiles.
+- **First-bad-edit analysis** — sends a token-trimmed timeline to Gemini with a strict JSON response schema.
+- **Sequential bug walkthrough** — click **Next error →** to see distinct bugs in chronological order, then a clean "No further distinct error" state.
+- **Inline API key setup** — paste your Gemini key directly in the cat panel; it is tested automatically and saved only after it works.
+- **One-time key storage** — the key is saved locally and persists across page reloads, tabs, browser restarts, and extension updates.
+- **Accepted but slow?** — shows runtime/memory percentile feedback after an Accepted submit and flags bottom-30% results with a heuristic hint.
+- **Complexity bisect** — TLE verdicts automatically use the complexity prompt; slow Accepted results offer a **Which edit made it slower?** button.
+- **Mistake-pattern coaching** — inline notes like "This is your 4th off-by-one this week" plus an analytics dashboard in Options.
+- **Resilient Gemini calls** — if a model is temporarily overloaded, the extension retries once and falls back to the other preset model for that request.
+- **Local-first privacy** — no backend, no analytics, no tracking; code is sent to Gemini only when you explicitly click the cat or test a key.
+- **Data controls** — export all sessions, export a shareable copy with the problem statement removed, change/clear your key, or erase all data.
+- **Plain JavaScript, zero build step** — no frameworks, no bundler, no `npm install`.
 
-Key safety:
+---
 
-- Your key is stored only in this browser's extension storage and sent only to Google's API over HTTPS when you click the cat. LeetCode pages never see it, it is never logged, and session exports never include it.
-- For extra safety, create a **dedicated key** restricted to the Generative Language API with a usage cap, and rotate it if you ever share a screenshot showing it.
-- On a shared/school computer, use **Erase all my data** in Options when you finish — it deletes recorded sessions and your saved key.
+## Requirements
 
-## Privacy
+- A desktop Chromium-based browser (Chrome, Brave, or Edge).
+- Access to `https://leetcode.com/problems/*`.
+- A free Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey).
+- Optional for development: Node.js 18+ to run the test suite and evaluation harness.
 
-- Sessions (code snapshots, diffs, verdicts) are stored **locally** in `chrome.storage.local`, capped per problem (200 KB / 25 sessions, oldest evicted). The stored problem statement is capped at 1,500 characters and the analyzer prompt trims to the same limit (prompt also sends changed diff lines only and caps initial code at 4,000 chars). The active session is mirrored in `chrome.storage.session` (memory-backed, auto-clears) and local writes are batched to reduce overhead. Cat answers you request are also saved locally (newest 200) to power My Analytics mistake-step tallies; **Erase all my data** deletes sessions, saved answers, and your key together.
-- Code and diffs are sent to the Gemini API **only when you click the cat**. The prompt puts static instructions + JSON schema first and dynamic content last, so Gemini implicit caching can discount repeat prefixes. No analytics, no tracking, no backend — the extension never phones home.
-- **Export all sessions (JSON)** in Options downloads your sessions for backup/evaluation. **Export shareable session** downloads your latest session with the problem statement removed (anonymized). Your API key is structurally excluded from both exports.
+> The extension is not yet listed on the Chrome Web Store. It is currently installed as unpacked source in developer mode.
+
+---
+
+## Installation
+
+There is **no build step** and no dependency installation. You only need the repository folder.
+
+### Step 1 — Download the project
+
+Clone the repository:
+
+```bash
+git clone https://github.com/atharvrana77811/leetcode-bisect.git
+cd leetcode-bisect
+```
+
+Or download the ZIP from GitHub and extract it to a permanent folder. Do not delete or move the folder after loading it — the browser loads the extension directly from that location.
+
+### Step 2 — Open the extensions page
+
+Open one of these in your browser:
+
+- Chrome / Edge: `chrome://extensions`
+- Brave: `brave://extensions`
+
+Enable **Developer mode** (toggle in the top-right corner).
+
+### Step 3 — Load the extension
+
+Click **Load unpacked**, then select the `leetcode-bisect` folder — the folder that directly contains `manifest.json`.
+
+You should see **LeetCode Bisect** appear in your extensions list. Pin it if your browser offers that option.
+
+### Step 4 — Open a LeetCode problem
+
+Visit any LeetCode problem page, for example:
+
+```text
+https://leetcode.com/problems/two-sum/
+```
+
+The cat mascot should appear near the **Run** / **Submit** buttons. Its spot varies by problem, but stays consistent when you revisit the same problem.
+
+> If the cat is missing, refresh the extension on the extensions page and reload the LeetCode tab.
+
+---
+
+## Setup: Gemini API key (BYOK)
+
+LeetCode Bisect uses **Bring Your Own Key** — there is no server and no shared key. Each user creates a free Gemini API key and stores it only in their own browser.
+
+### Step 1 — Create a free Gemini API key
+
+1. Open [Google AI Studio → API keys](https://aistudio.google.com/apikey).
+2. Sign in with your Google account.
+3. Create a new API key (the free tier is sufficient for normal use).
+4. Copy the key. Newer keys may start with `AIza...` or `AQ...`.
+
+### Step 2 — Add the key (pick one method)
+
+#### Option A — Inline setup in the cat panel (easiest)
+
+1. Click the cat on a LeetCode problem page.
+2. If no key is saved, the panel walks you through three steps:
+   - Open AI Studio.
+   - Copy the key.
+   - Paste it into the panel.
+3. Pasting the key automatically tests it with Gemini.
+4. A green checkmark confirms the key works and was saved.
+
+The key is **not saved if the test fails**.
+
+#### Option B — Options page
+
+1. Open the extensions page and click **Details → Extension options** for LeetCode Bisect.
+2. Paste the key into **Gemini API Key**.
+3. Choose a model (the default `gemini-3.5-flash-lite` is recommended for speed).
+4. Click **Save**.
+5. Click **Test Key** and confirm the success message.
+
+### Step 3 — You are done
+
+The key is saved once in local extension storage. You do **not** need to re-enter it after refreshing LeetCode, reopening tabs, restarting the browser, or updating the extension. You only need to enter it again if you click **Clear Key**, use **Erase all my data**, or switch to a different browser profile.
+
+### Key safety
+
+- The key is stored in this browser's extension storage and sent only to Google's Gemini API over HTTPS.
+- LeetCode page scripts cannot read the key.
+- The key is never included in session exports.
+- For extra safety, create a dedicated key restricted to the Generative Language API with a usage cap.
+- If you share a screenshot that shows your key, rotate/revoke it in Google AI Studio.
+- On a shared or school computer, use **Erase all my data** when you finish.
+
+---
+
+## Using the extension
+
+### 1. Solve a problem normally
+
+Open a LeetCode problem and write code as usual. The extension records debounced edit snapshots in the background — no buttons to press while coding.
+
+### 2. Run or Submit
+
+When LeetCode returns a result, the extension captures it automatically.
+
+The cat's state tells you what is available:
+
+| Cat state | Meaning |
+| --- | --- |
+| **Sleeping / greyed out** | No failing Run/Submit verdict recorded yet. The cat is intentionally not clickable. |
+| **Key icon** | A failing attempt exists, but no Gemini API key is saved. Click the cat to add one. |
+| **Idle** | Ready to analyze a failing attempt. Hover shows "Where did I go wrong?". |
+| **Thinking** | Gemini request in progress. |
+| **Slow** | Still waiting after 8 seconds; the panel offers a one-click switch to the lite model and retry. |
+| **Happy** | Analysis finished; click to view the answer. |
+| **Sad** | Something went wrong; click to try again. |
+
+### 3. Click the cat after a failure
+
+The panel shows:
+
+- **First bad snapshot** — the snapshot index that introduced the bug.
+- **Confidence** — the model's confidence from 0 to 1.
+- **Why it is wrong** — tied to the actual edit and failing case.
+- **What to do instead** — the fix to apply.
+- **Optimal approach** — expected time/space complexity and technique.
+- **Coaching line** — repeated mistake patterns, when detected.
+- **Next error →** — find another distinct bug in the same timeline.
+
+Clicking **Next error →** keeps walking through distinct errors and ends with:
+
+> No further distinct error found in this timeline.
+
+It will not repeat the same bug in a loop.
+
+### 4. Accepted but slow
+
+After an **Accepted** submission, the extension shows runtime and memory percentiles when LeetCode provides them.
+
+- If runtime or memory is in the bottom 30%, a heuristic hint appears.
+- A **Which edit made it slower?** button runs the complexity analyzer on the same snapshot history.
+- No extra Gemini call happens until you click that button.
+
+### 5. Time Limit Exceeded (TLE)
+
+TLE verdicts automatically use the complexity analyzer prompt, which points to the edit that made the algorithm too slow and explains the optimal complexity.
+
+### 6. When a model is busy
+
+If Gemini returns a temporary capacity error (for example, "This model is currently experiencing high demand"):
+
+1. The extension retries the selected model once.
+2. If it is still busy, it automatically falls back to the other preset model for that request only.
+3. The result panel notes which fallback model answered.
+4. Your saved model preference is not changed silently.
+5. If both models are busy, the panel shows a **Try again** button.
+
+---
+
+## Options page
+
+Open **Extensions → LeetCode Bisect → Details → Extension options**.
+
+### Gemini API settings
+
+- **Gemini API Key** — paste a key, save it, or test it. After saving, the key is not shown back in the page.
+- **Gemini Model** — choose `gemini-3.5-flash-lite` (default, fast), `gemini-3.8-flash` (slower alternative), or a custom model ID.
+- **Save** — saves the key/model. Leaving the key field empty keeps an already-saved key.
+- **Test Key** — tests the key against Gemini. If the selected model is busy, it retries and falls back to the other preset model.
+- **Clear Key** — removes the saved key only.
+
+### Session data
+
+- **Export all sessions (JSON)** — downloads all stored problem sessions. Useful for backup or the evaluation harness. API keys are never included.
+- **Export shareable session** — downloads your latest session with the problem statement removed. Review the file before sharing it publicly; it can still contain your code and problem metadata.
+- **Erase all my data** — deletes recorded sessions, saved cat analyses, the active-session cache, and your saved API key. This cannot be undone.
+
+### My Analytics
+
+The dashboard summarizes your local history in plain language:
+
+- Questions practiced, correct answers, and failed attempts.
+- Most common verdicts (Wrong Answer, Runtime Error, Compile Error, TLE, Accepted).
+- Verdict breakdown and where in an edit timeline your code usually first breaks.
+- Questions with the most failed sessions.
+- Most frequent mistake steps inferred from saved cat answers.
+
+Mistake-step categories are a transparent keyword-based estimate from the model's explanations, not ground truth. Click **Refresh analytics** to re-read stored data.
+
+---
+
+## Privacy and data storage
+
+- **No backend, no accounts, no analytics, no tracking.** The extension never phones home to the developer.
+- **Sessions are stored locally** in `chrome.storage.local`, capped per problem (200 KB / 25 sessions, oldest evicted).
+- **Problem statements** are stored up to 1,500 characters. The analyzer prompt uses the same limit, compresses diffs to changed lines only, and caps initial code at 4,000 characters.
+- **Active-session cache** uses `chrome.storage.session` (memory-backed and cleared when the browser session ends). Local writes are batched to reduce overhead.
+- **Saved cat answers** are kept locally (newest 200) to power mistake-pattern coaching and analytics.
+- **Gemini calls happen only on explicit action** — clicking the cat, testing a key, or running the evaluation script manually.
+- **Question text and code are sent to Google's Gemini API** when you ask for analysis. Google's handling of that data is governed by its API terms.
+- **Exports never include your API key.**
+
+---
 
 ## Troubleshooting
 
-- **Cat not visible:** refresh the extension on `chrome://extensions`, then reload the LeetCode tab. The cat only appears on `leetcode.com/problems/*` pages.
-- **Cat is greyed out / sleeping:** there is no failing Run or Submit verdict for this problem yet. The cat is intentionally not clickable until you run or submit a failing attempt (or get an Accepted verdict flagged as bottom-30% slow).
-- **"Add your free Gemini key" / key icon:** paste a key into the panel's inline 3-step setup (it auto-tests on paste) or open Options, Save, Test Key.
-- **Slow answers:** switch the model to `gemini-3.5-flash-lite` in Options (the default), or click the one-click switch button that appears in the panel after 8s. The heavier model took 10–54s per answer in live testing.
-- **Console helpers:** in DevTools console context `LeetCode Bisect`, `__LC_BISECT_EXPORT_PROBLEM__()` and `__LC_BISECT_STORAGE_STATS__()` inspect the current problem's stored session.
-
-## For developers
-
-Plain JavaScript only — no frameworks, no bundler, no backend. MV3 with two worlds: a MAIN-world page bridge (Monaco access + passive fetch wrapping for verdicts) and ISOLATED-world content scripts.
-
-| File | Role |
+| Problem | Fix |
 | --- | --- |
-| `manifest.json` | MV3 config, permissions, static content-script worlds (+ background `scripting` injection for SPA routes) |
-| `src/page-bridge.js` | MAIN world: Monaco reads, SPA routing, verdict fetch + XHR capture |
-| `src/selectors.js` | Centralized LeetCode selectors/endpoints (single fix point when LeetCode changes) |
-| `src/diff.js` | Line diffs between snapshots |
-| `src/session.js` | Debounced recorder + session lifecycle (incl. stored title/statement and shareable anonymization) |
-| `src/storage.js` | Per-problem persistence with byte/session caps, `storage.session` active cache, batched writes |
-| `src/verdict.js` | Verdict normalization (incl. Run totals override and runtime/memory percentiles) |
-| `src/analyzer.js` | Prefix-cached Gemini prompt builder (correctness + complexity modes), strict JSON schema/validator |
-| `src/content.js` | Cat mascot states, inline BYOK setup, result panel, coaching, accepted-slow feedback, console helpers |
-| `src/background.js` | Service worker: on-demand injection on problem pages, Gemini calls, key test/save, model switch |
-| `src/options.html` / `src/options.js` | Key/model settings, test-key, export/shareable export, erase-all, My Analytics dashboard |
-| `src/stats.js` | Pure dashboard aggregation, mistake-step classifier, coaching + accepted-performance heuristics |
-| `src/eval.js` + `scripts/eval.js` | M5 accuracy-gate harness (label parsing, ±1 scoring, CLI) |
-| `samples/` | Synthetic labeled sessions + labels for an out-of-box harness smoke test |
-| `docs/CHROME_WEB_STORE_LISTING.md` | Web Store copy, screenshots checklist, permissions justification |
+| **Cat is not visible** | Refresh the extension on `chrome://extensions` (or `brave://extensions`), then reload the LeetCode tab. Make sure the URL starts with `https://leetcode.com/problems/`. |
+| **Cat is greyed out / sleeping** | Run or submit a failing attempt first. The cat is intentionally disabled until there is a failing verdict (or a flagged slow Accepted result). |
+| **Cat shows a key icon** | No API key is saved. Click the cat and paste a key, or add it in Options. |
+| **"Extension was reloaded or disconnected"** | Refresh the LeetCode tab after reloading/updating the extension. Your saved key is still there. |
+| **Key test says the model is busy** | Temporary Gemini capacity spike. The extension retries and falls back automatically; click **Try again** if both models are busy. |
+| **Answers are slow** | Switch to `gemini-3.5-flash-lite` in Options, or click the one-click switch button shown after 8 seconds. |
+| **"No further distinct error found"** | The analyzer believes no additional distinct bug remains in the timeline up to the failing submission. |
+| **Wrong snapshot reported repeatedly** | Click **Next error →** to walk to another bug, or verify the diff timeline is captured correctly in the console helpers below. |
+| **Analytics is empty** | Solve and fail a problem first, and click the cat at least once for mistake-step statistics. Click **Refresh analytics**. |
+| **LeetCode changed its page** | Selectors are centralized in `src/selectors.js`; report or patch that file when LeetCode's UI changes. |
 
-Run the tests (Node `node:test`, no dependencies):
+### Console helpers (for debugging)
+
+Open LeetCode DevTools → Console, switch the context dropdown to **LeetCode Bisect**, then run:
+
+```js
+// Current in-memory session
+__LC_BISECT_GET_CURRENT_SESSION__()
+
+// Stored sessions for this problem as JSON
+JSON.parse(await __LC_BISECT_EXPORT_PROBLEM__())
+
+// Storage usage for this problem
+await __LC_BISECT_STORAGE_STATS__()
+
+// All stored sessions as JSON
+await __LC_BISECT_EXPORT_ALL__()
+```
+
+---
+
+## How it works
+
+LeetCode Bisect uses two isolated JavaScript worlds plus an MV3 service worker:
+
+1. **MAIN-world page bridge** (`src/page-bridge.js`) reads the Monaco editor model, hooks SPA history changes, and passively wraps `fetch` and `XMLHttpRequest` to observe verdict responses.
+2. **ISOLATED-world content scripts** record debounced snapshots, normalize verdicts, render the cat and results panel, and store sessions locally.
+3. **MV3 background service worker** (`src/background.js`) handles Gemini requests, key testing/saving, model selection, and SPA fallback injection. API keys stay out of page contexts.
+
+The analyzer builds a strict JSON-schema prompt with static instructions first and dynamic problem content last. Responses are validated before display so malformed output becomes a visible error rather than broken UI.
+
+### Project structure
+
+```text
+leetcode-bisect/
+├── manifest.json              # MV3 config, permissions, content-script worlds
+├── src/
+│   ├── page-bridge.js         # MAIN world: Monaco reads, SPA routing, fetch/XHR hooks
+│   ├── selectors.js           # Centralized LeetCode selectors/endpoints
+│   ├── diff.js                # Compact unified line diffs
+│   ├── session.js             # Debounced recorder + session lifecycle
+│   ├── verdict.js             # Verdict normalization + percentiles
+│   ├── storage.js             # Local persistence, caps, session cache
+│   ├── analyzer.js            # Gemini prompt builder, schema, validator, fallback helpers
+│   ├── stats.js               # Analytics, mistake classification, coaching
+│   ├── content.js             # Cat UI, inline BYOK, result panel, console helpers
+│   ├── background.js          # Service worker: Gemini, key test/save, injection
+│   ├── options.html / .js     # Settings, exports, erase-all, analytics dashboard
+│   └── eval.js                # Accuracy-gate scoring helpers
+├── scripts/eval.js            # Node evaluation CLI
+├── samples/                   # Synthetic sessions + labels for harness smoke tests
+├── tests/                     # node:test unit tests (60 tests)
+├── docs/                      # Demo GIF + Chrome Web Store listing copy
+├── TESTING.md                 # Manual test checklists per milestone
+├── HANDOFF.md                 # Current status and project history
+├── LICENSE                    # MIT
+└── README.md
+```
+
+---
+
+## Development
+
+No dependencies and no build step are required.
+
+### Run the test suite
 
 ```bash
 node --test tests/*.test.js
 ```
 
-Evaluation harness (see `TESTING.md` M5 for the full protocol):
+Current automated coverage: **60 passing tests** across diffing, session recording, verdict normalization, storage caps/queues, analyzer prompts/validation, stats, evaluation scoring, and model-fallback helpers.
+
+### Smoke-test the evaluation harness (no API key needed)
 
 ```bash
 node scripts/eval.js --sessions samples/sessions.json --labels samples/labels.json --dry-run
-node scripts/eval.js --sessions sessions.json --labels labels.json --dry-run
-GEMINI_API_KEY=... node scripts/eval.js --sessions sessions.json --labels labels.json
 ```
 
-Manual test checklists per milestone live in `TESTING.md`; project state/history in `HANDOFF.md`.
+Expected: 4 rows, 0 excluded, 0 missing. The sample sessions are synthetic and do **not** count toward the real accuracy gate.
 
-## Limitations & honest status
+### Run the evaluation harness live
 
-- Desktop Chrome on `leetcode.com/problems/*` only; selectors are verified live but LeetCode redesigns can break them (fix = one file, `src/selectors.js`).
-- A Gemini API key is required for the cat's answers; only failing Run/Submit verdicts trigger analysis.
-- **Accuracy gate:** the ≥10/20 labeled-session accuracy gate was **waived by the maintainer, not run** — the pipeline (recording → verdict → cat answer) is verified live on real sessions, and answers were spot-checked correct, but no accuracy percentage is claimed. The harness in `scripts/eval.js` can measure it anytime with 20 labeled sessions.
-- Answer latency depends on the Gemini model/service (observed ~2s on lite, 10–54s on the heavier preset).
+```bash
+# macOS / Linux
+GEMINI_API_KEY="your-key" node scripts/eval.js --sessions sessions.json --labels labels.json
+
+# Windows PowerShell
+$env:GEMINI_API_KEY="your-key"
+node scripts/eval.js --sessions sessions.json --labels labels.json
+```
+
+See `TESTING.md` (M5) for the full labeling and holdout protocol.
+
+### Reloading during development
+
+After changing extension source files:
+
+1. Open `chrome://extensions` or `brave://extensions`.
+2. Click the reload icon on **LeetCode Bisect**.
+3. Reload the LeetCode tab.
+
+Your saved Gemini key and stored sessions are preserved.
+
+---
+
+## Limitations and honest status
+
+- **Desktop Chromium only** — built for Chrome/Brave/Edge on `leetcode.com/problems/*`. LeetCode uses SPAs and can change its DOM/API at any time; selectors and endpoints are centralized in `src/selectors.js`.
+- **Gemini key required** — the cat cannot analyze without a valid Gemini API key.
+- **Free-tier variability** — latency and availability depend on Google's Gemini service. The extension retries and falls back between preset models on temporary capacity errors, but cannot guarantee uptime.
+- **Accuracy gate not yet run** — the project includes a full evaluation harness, but the planned ≥10/20 labeled-session accuracy gate has **not been run**. The pipeline is verified live and answers have been spot-checked, but no accuracy percentage is claimed in this README.
+- **Chrome Web Store** — not submitted yet. `docs/CHROME_WEB_STORE_LISTING.md` contains listing copy, screenshot requirements, and the submission checklist.
+- **Transient edit noise** — snapshots are debounced at 2 seconds, so very brief typos corrected within that window are not recorded. Longer-lived typos can appear in the timeline.
+- **Not affiliated with LeetCode or Google.** LeetCode is a trademark of its respective owner; Gemini is a Google service.
+
+---
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Contributions welcome under the same terms.
+MIT — see [LICENSE](LICENSE). Contributions and issue reports are welcome.
+
+For manual test plans, see [TESTING.md](TESTING.md). For current project status and history, see [HANDOFF.md](HANDOFF.md).
