@@ -9,6 +9,10 @@ const {
   buildAnalysisPrompt,
   buildGeminiRequestBody,
   parseAndValidateAnalysis,
+  isTransientGeminiFailure,
+  getModelAttemptOrder,
+  DEFAULT_MODEL,
+  PRESET_MODELS,
   DEFAULT_MAX_STATEMENT_CHARS,
   MAX_OUTPUT_TOKENS,
 } = require("../src/analyzer.js");
@@ -279,6 +283,39 @@ test("parseAndValidateAnalysis reads optional optimal_complexity and rejects non
   );
   assert.equal(bad.ok, false);
   assert.match(bad.error, /optimal_complexity/);
+});
+
+test("isTransientGeminiFailure distinguishes capacity spikes from auth/request errors", () => {
+  assert.equal(
+    isTransientGeminiFailure(503, {
+      error: {
+        status: "UNAVAILABLE",
+        message: "This model is currently experiencing high demand. Please try again later.",
+      },
+    }),
+    true
+  );
+  assert.equal(isTransientGeminiFailure(429, { error: { status: "RESOURCE_EXHAUSTED" } }), true);
+  assert.equal(
+    isTransientGeminiFailure(400, { error: { status: "INVALID_ARGUMENT", message: "API key not valid" } }),
+    false
+  );
+  assert.equal(
+    isTransientGeminiFailure(403, { error: { status: "PERMISSION_DENIED", message: "Forbidden" } }),
+    false
+  );
+});
+
+test("getModelAttemptOrder tries the selected model first then falls back to other presets", () => {
+  assert.deepEqual(getModelAttemptOrder(DEFAULT_MODEL), [
+    DEFAULT_MODEL,
+    ...PRESET_MODELS.filter((m) => m !== DEFAULT_MODEL),
+  ]);
+  const custom = getModelAttemptOrder("gemini-custom-model");
+  assert.equal(custom[0], "gemini-custom-model");
+  assert.equal(custom.length, PRESET_MODELS.length + 1);
+  assert.equal(new Set(custom).size, custom.length);
+  assert.deepEqual(getModelAttemptOrder(""), getModelAttemptOrder(DEFAULT_MODEL));
 });
 
 test("parseAndValidateAnalysis rejects malformed JSON, out-of-range index, and bad confidence", () => {

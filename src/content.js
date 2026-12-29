@@ -804,6 +804,16 @@
               console.warn("[leetcode-bisect] open options failed", err?.message || err)
             );
           panel.appendChild(optsBtn);
+        } else {
+          const retryBtn = document.createElement("button");
+          retryBtn.type = "button";
+          retryBtn.textContent = "Try again";
+          retryBtn.style.marginTop = "8px";
+          retryBtn.style.padding = "6px 12px";
+          retryBtn.style.cursor = "pointer";
+          retryBtn.onclick = () =>
+            handleAnalyzeClick({ continueSequence, complexityOnly });
+          panel.appendChild(retryBtn);
         }
       });
       if (response?.errorCode === "MISSING_API_KEY") {
@@ -864,6 +874,12 @@
       renderTextLine(panel, "What to do instead", r.what_to_do_instead);
       if (r.optimal_complexity) {
         renderTextLine(panel, "Optimal approach", r.optimal_complexity);
+      }
+      if (response.fallbackFrom) {
+        const note = document.createElement("p");
+        note.style.cssText = "margin:4px 0;font-size:11px;color:#fcd34d;";
+        note.textContent = `${response.fallbackFrom} was busy, so this answer used ${response.model}.`;
+        panel.appendChild(note);
       }
       const coachingSlot = document.createElement("div");
       coachingSlot.id = "lc-bisect-coaching";

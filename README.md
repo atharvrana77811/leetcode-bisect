@@ -44,7 +44,7 @@ Each user brings their own free Gemini API key — there is no server and no sha
 
 1. Easiest: click the cat on LeetCode. If no key is saved, it opens a 3-step inline walkthrough right in the panel: **Open AI Studio → copy key → paste here**. Pasting auto-tests the key and shows a green checkmark only when it works (the key is saved only after a successful test).
 2. Or open the extension **Options** page (Details → Extension options), paste the key, **Save**, then **Test Key**.
-3. Default model is `gemini-3.5-flash-lite` (fast, ~2s per answer in live testing). `gemini-3.8-flash` is available in the dropdown as a slower alternative, or enter a custom model ID. If an answer takes >8s, the panel offers a one-click switch back to lite.
+3. Default model is `gemini-3.5-flash-lite` (fast, ~2s per answer in live testing). `gemini-3.8-flash` is available in the dropdown as a slower alternative, or enter a custom model ID. If an answer takes >8s, the panel offers a one-click switch back to lite. If a model hits a temporary capacity error (e.g. “experiencing high demand”), the extension retries once and then automatically falls back to the other preset model for that request; if both are busy, the panel shows a **Try again** button.
 
 Key safety:
 

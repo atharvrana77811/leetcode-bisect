@@ -4,6 +4,7 @@
  */
 var LC_BISECT_ANALYZER = (() => {
   const DEFAULT_MODEL = "gemini-3.5-flash-lite";
+  const PRESET_MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
   const DEFAULT_MAX_SNAPSHOTS = 25;
   const DEFAULT_MAX_STATEMENT_CHARS = 1500;
   const DEFAULT_MAX_INITIAL_CODE_CHARS = 4000;
@@ -243,6 +244,32 @@ var LC_BISECT_ANALYZER = (() => {
     };
   }
 
+  // Temporary capacity errors are worth retrying and/or trying another preset
+  // model; auth/request errors (400/401/403) are not.
+  function isTransientGeminiFailure(httpStatus, errorPayload) {
+    const status = Number(httpStatus) || 0;
+    if (status === 429 || (status >= 500 && status <= 504)) return true;
+    const apiStatus = String(errorPayload?.error?.status || "").toUpperCase();
+    if (
+      ["UNAVAILABLE", "RESOURCE_EXHAUSTED", "DEADLINE_EXCEEDED", "INTERNAL"].includes(
+        apiStatus
+      )
+    ) {
+      return true;
+    }
+    const message = String(errorPayload?.error?.message || errorPayload?.message || "");
+    return /high demand|overloaded|try again later|temporarily unavailable|service unavailable|rate limit/i.test(
+      message
+    );
+  }
+
+  // Primary first (retried once by the caller), then the other preset model(s).
+  function getModelAttemptOrder(model) {
+    const primary = String(model || "").trim() || DEFAULT_MODEL;
+    const fallbacks = PRESET_MODELS.filter((candidate) => candidate !== primary);
+    return [primary, ...fallbacks];
+  }
+
   function buildGeminiRequestBody(promptText) {
     return {
       contents: [
@@ -343,6 +370,7 @@ var LC_BISECT_ANALYZER = (() => {
 
   const api = {
     DEFAULT_MODEL,
+    PRESET_MODELS,
     DEFAULT_MAX_SNAPSHOTS,
     DEFAULT_MAX_STATEMENT_CHARS,
     DEFAULT_MAX_INITIAL_CODE_CHARS,
@@ -356,6 +384,8 @@ var LC_BISECT_ANALYZER = (() => {
     findLatestFailingVerdict,
     formatFailingVerdict,
     choosePromptMode,
+    isTransientGeminiFailure,
+    getModelAttemptOrder,
     buildAnalysisPrompt,
     buildGeminiRequestBody,
     parseAndValidateAnalysis,
