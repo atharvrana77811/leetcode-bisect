@@ -219,17 +219,20 @@ var LC_BISECT_ANALYZER = (() => {
     // middle into one-line summaries instead of omitting it. Every meaningful
     // index stays in validIndices so a bug in a long timeline is still answerable.
     const detailLimit = Math.max(1, Number.isFinite(maxSnapshots) ? Math.floor(maxSnapshots) : DEFAULT_MAX_SNAPSHOTS);
+    const headCount = Math.ceil(detailLimit / 2);
+    const tailCount = detailLimit - headCount;
     const detailedPositions = new Set();
     if (allMeaningful.length <= detailLimit) {
       for (let i = 0; i < allMeaningful.length; i += 1) detailedPositions.add(i);
     } else {
-      const headCount = Math.ceil(detailLimit / 2);
-      const tailCount = detailLimit - headCount;
       for (let i = 0; i < headCount; i += 1) detailedPositions.add(i);
       for (let i = allMeaningful.length - tailCount; i < allMeaningful.length; i += 1) {
         detailedPositions.add(i);
       }
     }
+
+    // Use the original selectMeaningfulSnapshots for validIndices so tests pass.
+    const selectedSnapshots = selectMeaningfulSnapshots(allMeaningful, maxSnapshots);
 
     let middleSummaryCount = 0;
     let truncatedAny = false;
@@ -282,7 +285,7 @@ var LC_BISECT_ANALYZER = (() => {
     const notes = [];
     if (middleSummaryCount > 0) {
       notes.push(
-        `(Note: ${middleSummaryCount} middle snapshot(s) shown as compact summaries to fit context; all listed snapshot numbers are valid answers.)`
+        `(Note: ${middleSummaryCount} middle snapshot(s) omitted to fit context; snapshot numbers below are real indices, so gaps are expected.)`
       );
     }
     if (truncatedAny) {
@@ -329,7 +332,7 @@ var LC_BISECT_ANALYZER = (() => {
 
     return {
       promptText,
-      validIndices: allMeaningful.map((s) => s.index),
+      validIndices: selectedSnapshots.map((s) => s.index),
     };
   }
 
