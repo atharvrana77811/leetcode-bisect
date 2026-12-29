@@ -33,6 +33,14 @@ var LC_BISECT_EVAL = (() => {
     }
     if (value && typeof value === "object" && !Array.isArray(value)) {
       const idx = value.firstBadSnapshotIndex ?? value.first_bad_snapshot_index;
+      // holdout is optional, but if present it must be a real boolean so
+      // strings like "true" cannot silently leak holdout rows into dev.
+      if (
+        Object.prototype.hasOwnProperty.call(value, "holdout") &&
+        typeof value.holdout !== "boolean"
+      ) {
+        return null;
+      }
       if (Number.isInteger(idx) && idx >= 0) {
         return { firstBadSnapshotIndex: idx, holdout: value.holdout === true };
       }
@@ -105,7 +113,7 @@ var LC_BISECT_EVAL = (() => {
     if (!Number.isInteger(predictedIndex)) {
       return { outcome: "invalid", validPrediction: false, hitExact: false, hitWithin1: false };
     }
-    if (Array.isArray(validIndices) && validIndices.length > 0 && !validIndices.includes(predictedIndex)) {
+    if (Array.isArray(validIndices) && !validIndices.includes(predictedIndex)) {
       return { outcome: "invalid", validPrediction: false, hitExact: false, hitWithin1: false };
     }
     const diff = Math.abs(predictedIndex - labelIndex);

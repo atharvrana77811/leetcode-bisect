@@ -414,6 +414,33 @@ clearBtn.addEventListener("click", async () => {
   showStatus("API key cleared.");
 });
 
+async function eraseLocallyFallback() {
+  const prefix =
+    typeof LC_BISECT_STORAGE !== "undefined" ? LC_BISECT_STORAGE.KEY_PREFIX : "lc_bisect_problem:";
+  const cachePrefix =
+    typeof LC_BISECT_STORAGE !== "undefined"
+      ? LC_BISECT_STORAGE.ACTIVE_CACHE_PREFIX
+      : "lc_bisect_active:";
+  const all = await chrome.storage.local.get(null);
+  const problemKeys = Object.keys(all || {}).filter((k) => k.startsWith(prefix));
+  const sessionCount = problemKeys.reduce(
+    (n, k) => n + (Array.isArray(all[k]) ? all[k].length : 0),
+    0
+  );
+  const analysisCount = Array.isArray(all[ANALYSES_KEY]) ? all[ANALYSES_KEY].length : 0;
+
+  await chrome.storage.local.remove([...problemKeys, KEY_STORAGE, ANALYSES_KEY]);
+  if (chrome.storage.session?.get) {
+    const sessionAll = await chrome.storage.session.get(null);
+    const cacheKeys = Object.keys(sessionAll || {}).filter((k) =>
+      k.startsWith(cachePrefix)
+    );
+    if (cacheKeys.length > 0) await chrome.storage.session.remove(cacheKeys);
+  }
+  await chrome.storage.local.set({ lc_bisect_erased_at: Date.now() });
+  return { ok: true, sessions: sessionCount, analyses: analysisCount, tabsNotified: 0 };
+}
+
 eraseBtn.addEventListener("click", async () => {
   try {
     const confirmed = window.confirm(
@@ -421,33 +448,23 @@ eraseBtn.addEventListener("click", async () => {
     );
     if (!confirmed) return;
 
-    const prefix =
-      typeof LC_BISECT_STORAGE !== "undefined" ? LC_BISECT_STORAGE.KEY_PREFIX : "lc_bisect_problem:";
-    const cachePrefix =
-      typeof LC_BISECT_STORAGE !== "undefined"
-        ? LC_BISECT_STORAGE.ACTIVE_CACHE_PREFIX
-        : "lc_bisect_active:";
-    const all = await chrome.storage.local.get(null);
-    const problemKeys = Object.keys(all || {}).filter((k) => k.startsWith(prefix));
-    const sessionCount = problemKeys.reduce(
-      (n, k) => n + (Array.isArray(all[k]) ? all[k].length : 0),
-      0
-    );
-    const analysisCount = Array.isArray(all[ANALYSES_KEY]) ? all[ANALYSES_KEY].length : 0;
-
-    await chrome.storage.local.remove([...problemKeys, KEY_STORAGE, ANALYSES_KEY]);
-    if (chrome.storage.session?.get) {
-      const sessionAll = await chrome.storage.session.get(null);
-      const cacheKeys = Object.keys(sessionAll || {}).filter((k) =>
-        k.startsWith(cachePrefix)
-      );
-      if (cacheKeys.length > 0) await chrome.storage.session.remove(cacheKeys);
+    // The service worker first asks open problem tabs to discard live state and
+    // settle in-flight writes, then deletes storage and stamps an erase marker.
+    let result = null;
+    try {
+      result = await chrome.runtime.sendMessage({ type: "ERASE_ALL_DATA" });
+    } catch {
+      result = null;
     }
+    if (!result || !result.ok) {
+      result = await eraseLocallyFallback();
+    }
+
     apiKeyInput.value = "";
     hasSavedKey = false;
     syncKeyPlaceholder();
     showStatus(
-      `Erased ${sessionCount} session(s), ${analysisCount} saved analysis(es), and your saved API key.`
+      `Erased ${result.sessions} session(s), ${result.analyses} saved analysis(es), and your saved API key.`
     );
     renderAnalytics().catch(() => {});
   } catch (err) {

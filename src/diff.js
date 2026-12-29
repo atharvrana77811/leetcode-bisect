@@ -144,8 +144,6 @@ var LC_BISECT_DIFF = (() => {
     return hunks
       .map(([start, end]) => {
         const slice = ops.slice(start, end + 1);
-        const oldStart = slice[0].oldLine;
-        const newStart = slice[0].newLine;
         let oldCount = 0;
         let newCount = 0;
         const body = [];
@@ -161,6 +159,13 @@ var LC_BISECT_DIFF = (() => {
           }
           body.push(`${op.type}${op.line}`);
         }
+
+        // Unified-diff convention: an empty side uses the line before the
+        // change (so a pure insertion at line 1 is "-0,0", not "-1,0").
+        const oldStart =
+          oldCount === 0 ? Math.max(0, slice[0].oldLine - 1) : slice[0].oldLine;
+        const newStart =
+          newCount === 0 ? Math.max(0, slice[0].newLine - 1) : slice[0].newLine;
 
         return `@@ -${oldStart},${oldCount} +${newStart},${newCount} @@\n${body.join("\n")}`;
       })

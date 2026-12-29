@@ -23,6 +23,14 @@ var LC_BISECT_SELECTORS = (() => {
     OBSERVED_STATUS_CODES: {
       10: "Accepted",
       11: "Wrong Answer",
+      12: "Memory Limit Exceeded",
+      13: "Output Limit Exceeded",
+      14: "Time Limit Exceeded",
+      15: "Runtime Error",
+      16: "Internal Error",
+      17: "Compile Error",
+      20: "Compile Error",
+      21: "Unknown Error",
     },
   };
 

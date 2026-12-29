@@ -8,6 +8,10 @@ importScripts("analyzer.js");
 const KEY_STORAGE = "lc_bisect_gemini_api_key";
 const MODEL_STORAGE = "lc_bisect_gemini_model";
 const AI_STUDIO_URL = "https://aistudio.google.com/apikey";
+const PROBLEM_KEY_PREFIX = "lc_bisect_problem:";
+const ACTIVE_CACHE_PREFIX = "lc_bisect_active:";
+const ANALYSES_KEY = "lc_bisect_analyses";
+const ERASE_MARKER_KEY = "lc_bisect_erased_at";
 
 const PROBLEM_URL_PATTERN = /^https:\/\/leetcode\.com\/problems\/[^/?#]+/;
 const PAGE_SCRIPTS = ["src/page-bridge.js"];
@@ -76,6 +80,21 @@ function injectExistingProblemTabs() {
 
 chrome.runtime.onInstalled.addListener(injectExistingProblemTabs);
 chrome.runtime.onStartup.addListener(injectExistingProblemTabs);
+
+// Allow content scripts to write the memory-backed active-session cache.
+function configureSessionCache() {
+  try {
+    const pending = chrome.storage.session?.setAccessLevel?.({
+      accessLevel: "TRUSTED_AND_UNTRUSTED_CONTEXTS",
+    });
+    if (pending && typeof pending.catch === "function") pending.catch(() => {});
+  } catch {
+    // Older Chromium without setAccessLevel: cache writes fail harmlessly.
+  }
+}
+configureSessionCache();
+chrome.runtime.onInstalled.addListener(configureSessionCache);
+chrome.runtime.onStartup.addListener(configureSessionCache);
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -265,6 +284,82 @@ async function setupApiKey({ apiKey, model }) {
   return { ok: true, model: chosenModel, testedWith: generated.model };
 }
 
+function sendMessageToTab(tabId, message, timeoutMs = 1500) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const timer = setTimeout(() => done({ timeout: true }), timeoutMs);
+    try {
+      const pending = chrome.tabs.sendMessage(tabId, message);
+      if (pending && typeof pending.then === "function") {
+        pending.then(done, () => done({ error: true }));
+      } else {
+        done({ unknown: true });
+      }
+    } catch {
+      done({ error: true });
+    }
+  });
+}
+
+async function eraseAllData() {
+  let problemTabs = [];
+  try {
+    const tabs = await chrome.tabs.query({});
+    problemTabs = tabs.filter((tab) => tab && tab.id !== undefined && isProblemUrl(tab.url));
+  } catch {
+    problemTabs = [];
+  }
+
+  // 1) Ask every open problem tab to discard its in-memory recorder/timers and
+  //    let in-flight writes settle BEFORE we delete storage, so stale state
+  //    cannot resurrect erased sessions after this returns.
+  const tabResults = await Promise.all(
+    problemTabs.map((tab) => sendMessageToTab(tab.id, { type: "DATA_ERASED", reason: "erase-all" }))
+  );
+
+  const all = (await chrome.storage.local.get(null)) || {};
+  const problemKeys = Object.keys(all).filter((key) => key.startsWith(PROBLEM_KEY_PREFIX));
+  const sessionCount = problemKeys.reduce(
+    (count, key) => count + (Array.isArray(all[key]) ? all[key].length : 0),
+    0
+  );
+  const analysisCount = Array.isArray(all[ANALYSES_KEY]) ? all[ANALYSES_KEY].length : 0;
+  const removeKeys = [...problemKeys, KEY_STORAGE, ANALYSES_KEY].filter(
+    (key) => key in all
+  );
+  if (removeKeys.length > 0) await chrome.storage.local.remove(removeKeys);
+
+  if (chrome.storage.session?.get) {
+    try {
+      const sessionAll = await chrome.storage.session.get(null);
+      const cacheKeys = Object.keys(sessionAll || {}).filter((key) =>
+        key.startsWith(ACTIVE_CACHE_PREFIX)
+      );
+      if (cacheKeys.length > 0) await chrome.storage.session.remove(cacheKeys);
+    } catch {
+      // Session cache is best-effort.
+    }
+  }
+
+  // 2) A persisted marker catches any tab that was not reachable in step 1
+  //    (asleep/frozen/loading) via chrome.storage.onChanged.
+  await chrome.storage.local.set({ [ERASE_MARKER_KEY]: Date.now() });
+
+  return {
+    ok: true,
+    sessions: sessionCount,
+    analyses: analysisCount,
+    tabsNotified: problemTabs.length,
+    tabsAcked: tabResults.filter((result) => result && result.ok).length,
+  };
+}
+
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message) return false;
 
@@ -304,6 +399,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   if (message.type === "ANALYZE_SESSION") {
     analyzeWithGemini(message)
+      .then(sendResponse)
+      .catch((err) => sendResponse({ ok: false, error: err.message }));
+    return true;
+  }
+
+  if (message.type === "ERASE_ALL_DATA") {
+    eraseAllData()
       .then(sendResponse)
       .catch((err) => sendResponse({ ok: false, error: err.message }));
     return true;

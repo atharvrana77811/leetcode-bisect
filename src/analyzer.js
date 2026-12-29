@@ -8,6 +8,10 @@ var LC_BISECT_ANALYZER = (() => {
   const DEFAULT_MAX_SNAPSHOTS = 25;
   const DEFAULT_MAX_STATEMENT_CHARS = 1500;
   const DEFAULT_MAX_INITIAL_CODE_CHARS = 4000;
+  const DEFAULT_MAX_DIFF_CHARS = 2000;
+  const DEFAULT_MAX_SUMMARY_CHARS = 240;
+  const DEFAULT_MAX_TIMELINE_CHARS = 32000;
+  const DEFAULT_MAX_FAILING_FIELD_CHARS = 2000;
   const MAX_OUTPUT_TOKENS = 1024;
 
   const RESPONSE_JSON_SCHEMA = {
@@ -97,6 +101,19 @@ var LC_BISECT_ANALYZER = (() => {
     return kept.length > 0 ? kept.join("\n") : diff;
   }
 
+  // Keeps the head and tail when a field exceeds maxChars so neither the start
+  // nor the end of a long diff/failing-case is silently dropped.
+  function truncateText(text, maxChars) {
+    const str = String(text ?? "");
+    if (!Number.isFinite(maxChars) || maxChars <= 0 || str.length <= maxChars) return str;
+    const marker = "\n... [truncated] ...\n";
+    if (maxChars <= marker.length + 40) return `${str.slice(0, maxChars)}…`;
+    const keep = maxChars - marker.length;
+    const head = Math.ceil(keep * 0.65);
+    const tail = keep - head;
+    return `${str.slice(0, head)}${marker}${tail > 0 ? str.slice(str.length - tail) : ""}`;
+  }
+
   function findLatestFailingVerdict(session) {
     const verdicts = session?.verdicts;
     if (!Array.isArray(verdicts)) return null;
@@ -108,13 +125,15 @@ var LC_BISECT_ANALYZER = (() => {
     return null;
   }
 
-  function formatFailingVerdict(verdict) {
+  function formatFailingVerdict(verdict, options = {}) {
     if (!verdict) return "No failing verdict recorded.";
     const fc = verdict.failingCase || {};
+    const maxFieldChars = options.maxFieldChars ?? DEFAULT_MAX_FAILING_FIELD_CHARS;
+    const field = (value) => truncateText(value, maxFieldChars);
     const lines = [
       `Verdict: ${verdict.verdict} (source: ${verdict.source || "unknown"})`,
     ];
-    if (verdict.totalCorrect !== null && verdict.totalTestcases !== null) {
+    if (verdict.totalCorrect != null && verdict.totalTestcases != null) {
       lines.push(`Testcases passed: ${verdict.totalCorrect}/${verdict.totalTestcases}`);
     }
     if (verdict.snapshotIndex !== null && verdict.snapshotIndex !== undefined) {
@@ -128,11 +147,11 @@ var LC_BISECT_ANALYZER = (() => {
     if (Number.isFinite(verdict.memoryPercentile)) {
       lines.push(`Memory beats ${verdict.memoryPercentile}% of solutions`);
     }
-    if (fc.input) lines.push(`Failing input:\n${fc.input}`);
-    if (fc.expectedOutput) lines.push(`Expected output:\n${fc.expectedOutput}`);
-    if (fc.actualOutput) lines.push(`Actual output:\n${fc.actualOutput}`);
-    if (fc.stdOutput) lines.push(`Stdout:\n${fc.stdOutput}`);
-    if (fc.error) lines.push(`Error:\n${fc.error}`);
+    if (fc.input) lines.push(`Failing input:\n${field(fc.input)}`);
+    if (fc.expectedOutput) lines.push(`Expected output:\n${field(fc.expectedOutput)}`);
+    if (fc.actualOutput) lines.push(`Actual output:\n${field(fc.actualOutput)}`);
+    if (fc.stdOutput) lines.push(`Stdout:\n${field(fc.stdOutput)}`);
+    if (fc.error) lines.push(`Error:\n${field(fc.error)}`);
     return lines.join("\n\n");
   }
 
@@ -140,7 +159,8 @@ var LC_BISECT_ANALYZER = (() => {
   function choosePromptMode(verdict) {
     if (
       verdict &&
-      (verdict.verdict === "Time Limit Exceeded" || verdict.verdict === "Time Limit Exceeded ")
+      typeof verdict.verdict === "string" &&
+      verdict.verdict.trim().toLowerCase() === "time limit exceeded"
     ) {
       return "complexity";
     }
@@ -156,6 +176,10 @@ var LC_BISECT_ANALYZER = (() => {
     maxSnapshots = DEFAULT_MAX_SNAPSHOTS,
     maxStatementChars = DEFAULT_MAX_STATEMENT_CHARS,
     maxInitialCodeChars = DEFAULT_MAX_INITIAL_CODE_CHARS,
+    maxDiffChars = DEFAULT_MAX_DIFF_CHARS,
+    maxSummaryChars = DEFAULT_MAX_SUMMARY_CHARS,
+    maxTimelineChars = DEFAULT_MAX_TIMELINE_CHARS,
+    maxFailingFieldChars = DEFAULT_MAX_FAILING_FIELD_CHARS,
     excludeBugs = [],
   }) {
     // Entries: { index, why } (a bare integer is accepted, with no description).
@@ -188,20 +212,82 @@ var LC_BISECT_ANALYZER = (() => {
       return true;
     });
     const allMeaningful = meaningfulSnapshots(timelineSnapshots);
-    const selectedSnapshots = selectMeaningfulSnapshots(allMeaningful, maxSnapshots);
-    const omittedSnapshotCount = allMeaningful.length - selectedSnapshots.length;
     const trimmedStatement = (statement || "").trim().slice(0, maxStatementChars);
     const initialCode = (session?.initialCode || "").slice(0, maxInitialCodeChars);
 
-    const timelineText =
-      selectedSnapshots.length > 0
-        ? selectedSnapshots
-            .map(
-              (s) =>
-                `### Snapshot #${s.index} (+${s.linesAdded ?? 0}/-${s.linesRemoved ?? 0})\n\`\`\`diff\n${compressDiff(s.diff)}\n\`\`\``
-            )
-            .join("\n\n")
-        : "(No edit snapshots recorded after initial code.)";
+    // Keep the earliest + latest snapshots as full diffs, and condense the
+    // middle into one-line summaries instead of omitting it. Every meaningful
+    // index stays in validIndices so a bug in a long timeline is still answerable.
+    const detailLimit = Math.max(1, Number.isFinite(maxSnapshots) ? Math.floor(maxSnapshots) : DEFAULT_MAX_SNAPSHOTS);
+    const detailedPositions = new Set();
+    if (allMeaningful.length <= detailLimit) {
+      for (let i = 0; i < allMeaningful.length; i += 1) detailedPositions.add(i);
+    } else {
+      const headCount = Math.ceil(detailLimit / 2);
+      const tailCount = detailLimit - headCount;
+      for (let i = 0; i < headCount; i += 1) detailedPositions.add(i);
+      for (let i = allMeaningful.length - tailCount; i < allMeaningful.length; i += 1) {
+        detailedPositions.add(i);
+      }
+    }
+
+    let middleSummaryCount = 0;
+    let truncatedAny = false;
+    const entries = allMeaningful.map((s, i) => {
+      const detailed = detailedPositions.has(i);
+      if (!detailed) middleSummaryCount += 1;
+      const original = detailed
+        ? compressDiff(s.diff)
+        : compressDiff(s.diff).replace(/\s*\n\s*/g, " | ");
+      return {
+        index: s.index,
+        kind: detailed ? "detailed" : "summary",
+        header: `### Snapshot #${s.index} (+${s.linesAdded ?? 0}/-${s.linesRemoved ?? 0})${detailed ? "" : " [summary]"}`,
+        original,
+        cap: detailed ? maxDiffChars : maxSummaryChars,
+        body: "",
+      };
+    });
+    function applyCap(entry, cap) {
+      entry.cap = cap;
+      const next = truncateText(entry.original, cap);
+      entry.body = entry.kind === "summary" ? next.replace(/\s+/g, " ").trim() : next;
+      if (next !== entry.original) truncatedAny = true;
+    }
+    for (const entry of entries) applyCap(entry, entry.cap);
+
+    const renderTimeline = () =>
+      entries
+        .map((e) => `${e.header}\n\`\`\`diff\n${e.body}\n\`\`\``)
+        .join("\n\n");
+    let timelineText = entries.length > 0 ? renderTimeline() : "(No edit snapshots recorded after initial code.)";
+    if (maxTimelineChars > 0 && entries.length > 0) {
+      let guard = 0;
+      while (timelineText.length > maxTimelineChars && guard < 600) {
+        guard += 1;
+        let largest = null;
+        for (const entry of entries) {
+          if (entry.body.length > 24 && (!largest || entry.body.length > largest.body.length)) {
+            largest = entry;
+          }
+        }
+        if (!largest) break;
+        const nextCap = Math.max(24, Math.floor(largest.cap * 0.65));
+        if (nextCap >= largest.cap) break;
+        applyCap(largest, nextCap);
+        timelineText = renderTimeline();
+      }
+    }
+
+    const notes = [];
+    if (middleSummaryCount > 0) {
+      notes.push(
+        `(Note: ${middleSummaryCount} middle snapshot(s) shown as compact summaries to fit context; all listed snapshot numbers are valid answers.)`
+      );
+    }
+    if (truncatedAny) {
+      notes.push("(Note: some snapshot diffs were truncated to fit the prompt budget.)");
+    }
 
     const prefix = mode === "complexity" ? COMPLEXITY_PREFIX : CORRECTNESS_PREFIX;
 
@@ -218,14 +304,10 @@ var LC_BISECT_ANALYZER = (() => {
       "",
       "## Edit Timeline (Chronological Diffs, changed lines only)",
       timelineText,
-      ...(omittedSnapshotCount > 0
-        ? [
-            `(Note: ${omittedSnapshotCount} middle snapshot(s) omitted to fit context; snapshot numbers below are real indices, so gaps are expected.)`,
-          ]
-        : []),
+      ...(notes.length > 0 ? ["", ...notes] : []),
       "",
       mode === "complexity" ? "## Target Submission" : "## Failing Submission / Run",
-      formatFailingVerdict(failingVerdict),
+      formatFailingVerdict(failingVerdict, { maxFieldChars: maxFailingFieldChars }),
       "",
       ...(excluded.length > 0
         ? [
@@ -247,7 +329,7 @@ var LC_BISECT_ANALYZER = (() => {
 
     return {
       promptText,
-      validIndices: selectedSnapshots.map((s) => s.index),
+      validIndices: allMeaningful.map((s) => s.index),
     };
   }
 
@@ -324,12 +406,7 @@ var LC_BISECT_ANALYZER = (() => {
     }
 
     // -1 is the "no further distinct error" sentinel for sequential Next-error calls.
-    if (
-      idx !== -1 &&
-      Array.isArray(validIndices) &&
-      validIndices.length > 0 &&
-      !validIndices.includes(idx)
-    ) {
+    if (idx !== -1 && Array.isArray(validIndices) && !validIndices.includes(idx)) {
       return {
         ok: false,
         error: `first_bad_snapshot_index (${idx}) is not in valid snapshot indices [${validIndices.join(", ")}].`,
@@ -381,6 +458,10 @@ var LC_BISECT_ANALYZER = (() => {
     DEFAULT_MAX_SNAPSHOTS,
     DEFAULT_MAX_STATEMENT_CHARS,
     DEFAULT_MAX_INITIAL_CODE_CHARS,
+    DEFAULT_MAX_DIFF_CHARS,
+    DEFAULT_MAX_SUMMARY_CHARS,
+    DEFAULT_MAX_TIMELINE_CHARS,
+    DEFAULT_MAX_FAILING_FIELD_CHARS,
     MAX_OUTPUT_TOKENS,
     RESPONSE_JSON_SCHEMA,
     CORRECTNESS_PREFIX,
@@ -388,6 +469,7 @@ var LC_BISECT_ANALYZER = (() => {
     meaningfulSnapshots,
     selectMeaningfulSnapshots,
     compressDiff,
+    truncateText,
     findLatestFailingVerdict,
     formatFailingVerdict,
     choosePromptMode,

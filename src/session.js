@@ -5,6 +5,16 @@
 var LC_BISECT_SESSION = (() => {
   const DEFAULT_DEBOUNCE_MS = 2000;
   const DEFAULT_MAX_SNAPSHOTS = 200;
+  // Code arriving as part of a session/model initialisation is treated as the
+  // baseline immediately, so fast edits right after an SPA switch are not absorbed.
+  const IMMEDIATE_BASELINE_REASONS = new Set([
+    "init",
+    "session-init",
+    "model-created",
+    "on-demand",
+    "url-change",
+    "language-change",
+  ]);
   // Token/cost trim: statement is capped tighter than the old 3000-char limit.
   // Keeps stored statement within per-problem byte cap.
   const MAX_STORED_STATEMENT_CHARS = 1500;
@@ -156,8 +166,13 @@ var LC_BISECT_SESSION = (() => {
       if (session.endedAt !== null) return;
       if (typeof code !== "string") return;
 
-      // If Monaco already mounted with non-empty starter code on init, set baseline right away.
-      if (session.initialCode === null && reason === "init" && code.length > 0) {
+      // If Monaco already mounted with non-empty starter code on init/session switch,
+      // set the baseline right away.
+      if (
+        session.initialCode === null &&
+        IMMEDIATE_BASELINE_REASONS.has(reason) &&
+        code.length > 0
+      ) {
         // Drop any earlier pending empty-init timer so it cannot commit stale code later.
         cancelTimer();
         hasPending = false;
@@ -195,25 +210,53 @@ var LC_BISECT_SESSION = (() => {
       return finalSession;
     }
 
-    function recordVerdict(verdictData) {
-      if (!verdictData || session.endedAt !== null) return null;
+    // Stops any pending debounce without committing it (used on erase).
+    function discard() {
+      cancelTimer();
+      hasPending = false;
+      pendingCode = null;
+    }
 
-      // Flush pending edits so the submitted code has a snapshot before attaching the verdict.
-      commitPending();
+    // options.snapshotIndex (own property, may be null) pins the verdict to the
+    // snapshot boundary captured when the submit/run request started. In that
+    // case pending edits made AFTER clicking submit are left alone (and dropped
+    // when an Accepted submit ends the session), so they can never become the
+    // "submitted" snapshot or pollute the analyzer timeline.
+    function recordVerdict(verdictData, options = {}) {
+      if (!verdictData || session.endedAt !== null) return null;
+      const hasBoundary =
+        options && Object.prototype.hasOwnProperty.call(options, "snapshotIndex");
+
+      if (!hasBoundary) {
+        // Legacy/direct callers: flush pending edits so submitted code has a snapshot.
+        commitPending();
+      }
 
       const latestIndex =
         session.snapshots.length > 0 ? session.snapshots.length - 1 : null;
+      let snapshotIndex;
+      if (verdictData.snapshotIndex !== null && verdictData.snapshotIndex !== undefined) {
+        snapshotIndex = verdictData.snapshotIndex;
+      } else if (hasBoundary) {
+        snapshotIndex = options.snapshotIndex ?? null;
+      } else {
+        snapshotIndex = latestIndex;
+      }
+
       const savedVerdict = cloneVerdict({
         ...verdictData,
-        snapshotIndex:
-          verdictData.snapshotIndex !== null && verdictData.snapshotIndex !== undefined
-            ? verdictData.snapshotIndex
-            : latestIndex,
+        snapshotIndex,
       });
 
       session.verdicts.push(savedVerdict);
 
       if (savedVerdict.verdict === "Accepted" && savedVerdict.source === "submit") {
+        if (hasBoundary) {
+          // Ignore typing done while the Accepted check was polling.
+          cancelTimer();
+          hasPending = false;
+          pendingCode = null;
+        }
         endSession("accepted");
       } else if (onSessionUpdate) {
         onSessionUpdate(cloneSession(session), null, cloneVerdict(savedVerdict));
@@ -256,6 +299,7 @@ var LC_BISECT_SESSION = (() => {
     return {
       handleCodeUpdate,
       flush,
+      discard,
       recordVerdict,
       setProblemContext,
       endSession,
@@ -296,6 +340,7 @@ var LC_BISECT_SESSION = (() => {
     DEFAULT_DEBOUNCE_MS,
     DEFAULT_MAX_SNAPSHOTS,
     MAX_STORED_STATEMENT_CHARS,
+    IMMEDIATE_BASELINE_REASONS,
     createSessionRecorder,
     exportSessionJson,
     anonymizeSession,

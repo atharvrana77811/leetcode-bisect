@@ -94,7 +94,15 @@
 
   function syncModel(reason) {
     const candidate = pickSolutionModel();
-    if (!candidate) return false;
+    if (!candidate) {
+      // Do not keep subscriptions to a stale/unmounted model: it would keep
+      // posting old code under a new SPA URL.
+      if (activeModel) {
+        clearModelSubscriptions();
+        activeModel = null;
+      }
+      return false;
+    }
     if (candidate !== activeModel) {
       attachToModel(candidate, reason);
     }
@@ -156,8 +164,35 @@
   }
 
   const seenCheckIds = new Set();
-  const submissionSourceById = new Map();
+  const submissionTriggerById = new Map();
+  const triggersById = new Map();
+  let triggerCounter = 0;
+  let lastTrigger = null;
   let lastTriggerSource = "unknown";
+
+  function resolveRequestUrl(urlLike) {
+    let raw = "";
+    if (typeof urlLike === "string") raw = urlLike;
+    else if (urlLike && typeof urlLike.url === "string") raw = urlLike.url;
+    if (!raw) return "";
+    try {
+      return new URL(raw, window.location.href).href;
+    } catch {
+      return raw;
+    }
+  }
+
+  function extractSlugFromUrl(url) {
+    if (!url) return null;
+    try {
+      const pathname = new URL(url, window.location.href).pathname;
+      const match = /\/problems\/([^/]+)/.exec(pathname);
+      return match ? match[1] : null;
+    } catch {
+      const match = /\/problems\/([^/]+)/.exec(String(url));
+      return match ? match[1] : null;
+    }
+  }
 
   function extractCheckId(url) {
     const match = url.match(/\/submissions\/detail\/([^/]+)\//);
@@ -173,13 +208,69 @@
     );
   }
 
-  function handleSubmissionPayload(kind, data) {
-    if (!data || typeof data !== "object") return;
-    if (kind === "submit" && data.submission_id !== undefined) {
-      submissionSourceById.set(String(data.submission_id), "submit");
-    } else if (kind === "run" && data.interpret_id !== undefined) {
-      submissionSourceById.set(String(data.interpret_id), "run");
+  function rememberTrigger(trigger) {
+    triggersById.set(trigger.triggerId, trigger);
+    while (triggersById.size > 80) {
+      const oldestKey = triggersById.keys().next().value;
+      triggersById.delete(oldestKey);
     }
+    lastTrigger = trigger;
+  }
+
+  // Called at submit/run request START (before the network response). Carries the
+  // origin problem/page so the eventual verdict can be routed and cut off at the
+  // snapshot state the user actually submitted, even after SPA navigation or
+  // typing while the check polls.
+  function beginSubmissionTrigger(kind, requestUrl) {
+    const trigger = {
+      triggerId: `trg_${Date.now().toString(36)}_${++triggerCounter}`,
+      kind,
+      requestUrl,
+      slug: extractSlugFromUrl(requestUrl),
+      pageUrl: window.location.href,
+      startedAt: Date.now(),
+    };
+    rememberTrigger(trigger);
+    lastTriggerSource = kind;
+    if (config) {
+      try {
+        window.postMessage(
+          {
+            source: config.MESSAGE_SOURCE_PAGE,
+            type: "SUBMISSION_STARTED",
+            triggerId: trigger.triggerId,
+            kind,
+            url: requestUrl,
+            slug: trigger.slug,
+            pageUrl: trigger.pageUrl,
+            startedAt: trigger.startedAt,
+          },
+          window.location.origin
+        );
+      } catch {
+        // Never disrupt LeetCode's request.
+      }
+    }
+    return trigger;
+  }
+
+  function bindSubmissionId(trigger, id) {
+    if (id === undefined || id === null) return;
+    const record = trigger || lastTrigger;
+    if (!record) return;
+    submissionTriggerById.set(String(id), record);
+    while (submissionTriggerById.size > 200) {
+      const oldestKey = submissionTriggerById.keys().next().value;
+      submissionTriggerById.delete(oldestKey);
+    }
+  }
+
+  function handleSubmissionPayload(kind, data, trigger) {
+    if (!data || typeof data !== "object") return;
+    const idField = kind === "submit" ? "submission_id" : "interpret_id";
+    if (data[idField] === undefined || data[idField] === null) return;
+    const activeTrigger = trigger || beginSubmissionTrigger(kind, window.location.href);
+    bindSubmissionId(activeTrigger, data[idField]);
   }
 
   function handleCheckPayload(url, payload) {
@@ -187,23 +278,48 @@
     if (!payload || (payload.finished !== true && payload.state !== "SUCCESS")) {
       return;
     }
-    const checkId =
+    const payloadId =
       payload.submission_id !== undefined && payload.submission_id !== null
         ? String(payload.submission_id)
-        : extractCheckId(url);
+        : null;
+    const urlCheckId = extractCheckId(url);
+    const checkId = payloadId ?? urlCheckId;
     const dedupeKey = checkId ? `${checkId}:${payload.status_code ?? ""}` : url;
     if (seenCheckIds.has(dedupeKey)) return;
     seenCheckIds.add(dedupeKey);
+    while (seenCheckIds.size > 500) {
+      const oldestKey = seenCheckIds.values().next().value;
+      seenCheckIds.delete(oldestKey);
+    }
+
+    let trigger = null;
+    if (payloadId) trigger = submissionTriggerById.get(payloadId) || null;
+    if (!trigger && urlCheckId) trigger = submissionTriggerById.get(urlCheckId) || null;
+    if (!trigger && lastTrigger) {
+      const inferredRun = Boolean(urlCheckId && urlCheckId.startsWith("runcode_"));
+      if (
+        (inferredRun && lastTrigger.kind === "run") ||
+        (!inferredRun && lastTrigger.kind === "submit")
+      ) {
+        trigger = lastTrigger;
+      }
+    }
 
     const sourceType =
-      (checkId && submissionSourceById.get(checkId)) ||
+      trigger?.kind ||
       (checkId && checkId.startsWith("runcode_") ? "run" : lastTriggerSource);
+    const originPageUrl = trigger?.pageUrl || window.location.href;
+    const originSlug = trigger?.slug || extractSlugFromUrl(originPageUrl);
 
     window.postMessage(
       {
         source: config.MESSAGE_SOURCE_PAGE,
         type: "VERDICT_EVENT",
-        url: window.location.href,
+        url: originPageUrl,
+        originUrl: originPageUrl,
+        originSlug,
+        triggerId: trigger?.triggerId || null,
+        triggeredAt: trigger?.startedAt || null,
         checkUrl: url,
         checkId,
         sourceType,
@@ -213,34 +329,49 @@
     );
   }
 
+  function getFetchMethod(args) {
+    const explicit = args[1]?.method;
+    if (explicit) return String(explicit).toUpperCase();
+    const fromRequest = args[0] && typeof args[0] === "object" ? args[0].method : null;
+    return String(fromRequest || "GET").toUpperCase();
+  }
+
   function installFetchHook() {
     if (window.__LC_BISECT_FETCH_HOOKED__ || typeof window.fetch !== "function") return;
     window.__LC_BISECT_FETCH_HOOKED__ = true;
 
     const origFetch = window.fetch;
     window.fetch = async function (...args) {
+      let url = "";
+      let trigger = null;
+      let triggerKind = null;
+      try {
+        url = resolveRequestUrl(args[0]);
+        const method = getFetchMethod(args);
+        const endpoints = config?.VERDICT_ENDPOINTS;
+        if (endpoints && url && method === "POST" && !isCheckUrl(url)) {
+          if (url.includes(endpoints.SUBMIT_PATH_MARKER)) {
+            triggerKind = "submit";
+            trigger = beginSubmissionTrigger("submit", url);
+          } else if (url.includes(endpoints.RUN_PATH_MARKER)) {
+            triggerKind = "run";
+            trigger = beginSubmissionTrigger("run", url);
+          }
+        }
+      } catch {
+        // Never disrupt LeetCode's own fetch pipeline.
+      }
+
       const response = await origFetch.apply(this, args);
       try {
-        const url = typeof args[0] === "string" ? args[0] : args[0]?.url || "";
         const endpoints = config?.VERDICT_ENDPOINTS;
         if (!endpoints || !url) return response;
-
-        if (url.includes(endpoints.SUBMIT_PATH_MARKER)) {
-          lastTriggerSource = "submit";
+        if (trigger) {
           if (response.ok) {
             response
               .clone()
               .json()
-              .then((data) => handleSubmissionPayload("submit", data))
-              .catch(() => {});
-          }
-        } else if (url.includes(endpoints.RUN_PATH_MARKER)) {
-          lastTriggerSource = "run";
-          if (response.ok) {
-            response
-              .clone()
-              .json()
-              .then((data) => handleSubmissionPayload("run", data))
+              .then((data) => handleSubmissionPayload(triggerKind, data, trigger))
               .catch(() => {});
           }
         } else if (isCheckUrl(url) && response.ok) {
@@ -268,9 +399,11 @@
 
     proto.open = function (method, url) {
       try {
-        this.__lcBisectUrl = typeof url === "string" ? url : String(url || "");
+        this.__lcBisectUrl = resolveRequestUrl(typeof url === "string" ? url : String(url || ""));
+        this.__lcBisectMethod = String(method || "GET").toUpperCase();
       } catch {
         this.__lcBisectUrl = "";
+        this.__lcBisectMethod = "GET";
       }
       return origOpen.apply(this, arguments);
     };
@@ -278,12 +411,19 @@
     proto.send = function () {
       const xhr = this;
       const url = xhr.__lcBisectUrl || "";
+      const method = xhr.__lcBisectMethod || "GET";
       const endpoints = config?.VERDICT_ENDPOINTS;
       if (endpoints && url) {
-        const isSubmit = url.includes(endpoints.SUBMIT_PATH_MARKER);
-        const isRun = url.includes(endpoints.RUN_PATH_MARKER);
-        const isCheck = isCheckUrl(url);
-        if (isSubmit || isRun || isCheck) {
+        let trigger = null;
+        if (method === "POST" && !isCheckUrl(url)) {
+          if (url.includes(endpoints.SUBMIT_PATH_MARKER)) {
+            trigger = beginSubmissionTrigger("submit", url);
+          } else if (url.includes(endpoints.RUN_PATH_MARKER)) {
+            trigger = beginSubmissionTrigger("run", url);
+          }
+        }
+        const isCheck = !trigger && isCheckUrl(url);
+        if (trigger || isCheck) {
           xhr.addEventListener(
             "load",
             () => {
@@ -295,12 +435,8 @@
                 } else {
                   payload = JSON.parse(xhr.responseText);
                 }
-                if (isSubmit) {
-                  lastTriggerSource = "submit";
-                  handleSubmissionPayload("submit", payload);
-                } else if (isRun) {
-                  lastTriggerSource = "run";
-                  handleSubmissionPayload("run", payload);
+                if (trigger) {
+                  handleSubmissionPayload(trigger.kind, payload, trigger);
                 } else if (isCheck) {
                   handleCheckPayload(url, payload);
                 }
@@ -353,10 +489,11 @@
     }
 
     if (config && data.source === config.MESSAGE_SOURCE_CONTENT && data.type === "READ_CODE") {
+      const reason = typeof data.reason === "string" && data.reason ? data.reason : "on-demand";
       const prevModel = activeModel;
-      syncModel("on-demand");
-      if (activeModel && activeModel === prevModel) {
-        postCodeState(activeModel, "on-demand");
+      const ok = syncModel(reason);
+      if (ok && activeModel && activeModel === prevModel) {
+        postCodeState(activeModel, reason);
       }
     }
   });
