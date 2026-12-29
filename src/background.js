@@ -34,8 +34,16 @@ async function injectIntoTab(tabId, url) {
       world: "MAIN",
       files: PAGE_SCRIPTS,
     });
+    // Static content scripts may already be present; avoid re-injecting them.
+    const [{ result: alreadyLoaded } = {}] = await chrome.scripting.executeScript({
+      target: { tabId },
+      world: "ISOLATED",
+      func: () => Boolean(window.__LC_BISECT_CONTENT_LOADED__),
+    });
+    if (alreadyLoaded) return;
     await chrome.scripting.executeScript({
       target: { tabId },
+      world: "ISOLATED",
       files: CONTENT_SCRIPTS,
     });
   } catch (err) {

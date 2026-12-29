@@ -457,6 +457,35 @@
     });
   }
 
+  // ---------- Extension messaging ----------
+
+  function runtimeAvailable() {
+    return typeof chrome !== "undefined" && Boolean(chrome.runtime?.sendMessage);
+  }
+
+  async function sendExtensionMessage(message) {
+    if (!runtimeAvailable()) {
+      throw new Error(
+        "Extension API is unavailable in this page context. Reload LeetCode Bisect in brave://extensions, then refresh this LeetCode tab."
+      );
+    }
+    try {
+      return await chrome.runtime.sendMessage(message);
+    } catch (err) {
+      const detail = String(err?.message || err || "");
+      if (
+        /context invalidated|extension context|receiving end does not exist|message port closed/i.test(
+          detail
+        )
+      ) {
+        throw new Error(
+          "Extension was reloaded or disconnected. Refresh this LeetCode tab and try again."
+        );
+      }
+      throw err;
+    }
+  }
+
   // ---------- Inline BYOK walkthrough ----------
 
   function openByokPanel() {
@@ -480,7 +509,9 @@
       studioBtn.type = "button";
       studioBtn.textContent = "Open AI Studio ↗";
       studioBtn.addEventListener("click", () => {
-        chrome.runtime.sendMessage({ type: "OPEN_AI_STUDIO" });
+        sendExtensionMessage({ type: "OPEN_AI_STUDIO" }).catch((err) =>
+          console.warn("[leetcode-bisect] open AI Studio failed", err?.message || err)
+        );
       });
       step1.appendChild(studioBtn);
       ol.appendChild(step1);
@@ -515,9 +546,9 @@
         setStatus("Testing key with Gemini...", "wait");
         let resp;
         try {
-          resp = await chrome.runtime.sendMessage({ type: "SETUP_API_KEY", apiKey: key });
+          resp = await sendExtensionMessage({ type: "SETUP_API_KEY", apiKey: key });
         } catch (err) {
-          resp = { ok: false, error: err.message };
+          resp = { ok: false, error: err?.message || String(err) };
         }
         busy = false;
         if (!resp?.ok) {
@@ -552,7 +583,9 @@
       optsBtn.textContent = "Open full Options";
       optsBtn.style.cssText = "margin:6px 0 0 6px;";
       optsBtn.addEventListener("click", () => {
-        chrome.runtime.sendMessage({ type: "OPEN_OPTIONS" });
+        sendExtensionMessage({ type: "OPEN_OPTIONS" }).catch((err) =>
+          console.warn("[leetcode-bisect] open options failed", err?.message || err)
+        );
       });
       step3.append(input, status, testBtn, optsBtn);
       ol.appendChild(step3);
@@ -631,7 +664,7 @@
     clearSlowTimer();
     analysisInFlight = false;
     try {
-      await chrome.runtime.sendMessage({ type: "SET_MODEL", model: LITE_MODEL });
+      await sendExtensionMessage({ type: "SET_MODEL", model: LITE_MODEL });
     } catch {
       // If saving the model fails, retry still uses the current model.
     }
@@ -730,7 +763,7 @@
 
     let response;
     try {
-      response = await chrome.runtime.sendMessage({
+      response = await sendExtensionMessage({
         type: "ANALYZE_SESSION",
         promptText,
         validIndices,
@@ -766,7 +799,10 @@
           optsBtn.type = "button";
           optsBtn.textContent = "Open Options";
           optsBtn.style.marginLeft = "6px";
-          optsBtn.onclick = () => chrome.runtime.sendMessage({ type: "OPEN_OPTIONS" });
+          optsBtn.onclick = () =>
+            sendExtensionMessage({ type: "OPEN_OPTIONS" }).catch((err) =>
+              console.warn("[leetcode-bisect] open options failed", err?.message || err)
+            );
           panel.appendChild(optsBtn);
         }
       });
@@ -966,6 +1002,7 @@
 
   async function hasApiKey() {
     try {
+      if (typeof chrome === "undefined" || !chrome.storage?.local?.get) return false;
       const data = await chrome.storage.local.get(API_KEY_STORAGE);
       return Boolean((data?.[API_KEY_STORAGE] || "").trim());
     } catch {
