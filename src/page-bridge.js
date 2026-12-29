@@ -173,6 +173,46 @@
     );
   }
 
+  function handleSubmissionPayload(kind, data) {
+    if (!data || typeof data !== "object") return;
+    if (kind === "submit" && data.submission_id !== undefined) {
+      submissionSourceById.set(String(data.submission_id), "submit");
+    } else if (kind === "run" && data.interpret_id !== undefined) {
+      submissionSourceById.set(String(data.interpret_id), "run");
+    }
+  }
+
+  function handleCheckPayload(url, payload) {
+    if (!config) return;
+    if (!payload || (payload.finished !== true && payload.state !== "SUCCESS")) {
+      return;
+    }
+    const checkId =
+      payload.submission_id !== undefined && payload.submission_id !== null
+        ? String(payload.submission_id)
+        : extractCheckId(url);
+    const dedupeKey = checkId ? `${checkId}:${payload.status_code ?? ""}` : url;
+    if (seenCheckIds.has(dedupeKey)) return;
+    seenCheckIds.add(dedupeKey);
+
+    const sourceType =
+      (checkId && submissionSourceById.get(checkId)) ||
+      (checkId && checkId.startsWith("runcode_") ? "run" : lastTriggerSource);
+
+    window.postMessage(
+      {
+        source: config.MESSAGE_SOURCE_PAGE,
+        type: "VERDICT_EVENT",
+        url: window.location.href,
+        checkUrl: url,
+        checkId,
+        sourceType,
+        payload,
+      },
+      window.location.origin
+    );
+  }
+
   function installFetchHook() {
     if (window.__LC_BISECT_FETCH_HOOKED__ || typeof window.fetch !== "function") return;
     window.__LC_BISECT_FETCH_HOOKED__ = true;
@@ -191,11 +231,7 @@
             response
               .clone()
               .json()
-              .then((data) => {
-                if (data?.submission_id !== undefined) {
-                  submissionSourceById.set(String(data.submission_id), "submit");
-                }
-              })
+              .then((data) => handleSubmissionPayload("submit", data))
               .catch(() => {});
           }
         } else if (url.includes(endpoints.RUN_PATH_MARKER)) {
@@ -204,46 +240,14 @@
             response
               .clone()
               .json()
-              .then((data) => {
-                if (data?.interpret_id !== undefined) {
-                  submissionSourceById.set(String(data.interpret_id), "run");
-                }
-              })
+              .then((data) => handleSubmissionPayload("run", data))
               .catch(() => {});
           }
         } else if (isCheckUrl(url) && response.ok) {
           response
             .clone()
             .json()
-            .then((payload) => {
-              if (!payload || (payload.finished !== true && payload.state !== "SUCCESS")) {
-                return;
-              }
-              const checkId =
-                payload.submission_id !== undefined && payload.submission_id !== null
-                  ? String(payload.submission_id)
-                  : extractCheckId(url);
-              const dedupeKey = checkId ? `${checkId}:${payload.status_code ?? ""}` : url;
-              if (seenCheckIds.has(dedupeKey)) return;
-              seenCheckIds.add(dedupeKey);
-
-              const sourceType =
-                (checkId && submissionSourceById.get(checkId)) ||
-                (checkId && checkId.startsWith("runcode_") ? "run" : lastTriggerSource);
-
-              window.postMessage(
-                {
-                  source: config.MESSAGE_SOURCE_PAGE,
-                  type: "VERDICT_EVENT",
-                  url: window.location.href,
-                  checkUrl: url,
-                  checkId,
-                  sourceType,
-                  payload,
-                },
-                window.location.origin
-              );
-            })
+            .then((payload) => handleCheckPayload(url, payload))
             .catch(() => {});
         }
       } catch {
@@ -253,11 +257,71 @@
     };
   }
 
+  // Some LeetCode flows still use XMLHttpRequest; wrap it too and share the
+  // same endpoint/dedupe handler as fetch so verdict capture is transport-agnostic.
+  function installXhrHook() {
+    if (window.__LC_BISECT_XHR_HOOKED__ || typeof XMLHttpRequest === "undefined") return;
+    window.__LC_BISECT_XHR_HOOKED__ = true;
+    const proto = XMLHttpRequest.prototype;
+    const origOpen = proto.open;
+    const origSend = proto.send;
+
+    proto.open = function (method, url) {
+      try {
+        this.__lcBisectUrl = typeof url === "string" ? url : String(url || "");
+      } catch {
+        this.__lcBisectUrl = "";
+      }
+      return origOpen.apply(this, arguments);
+    };
+
+    proto.send = function () {
+      const xhr = this;
+      const url = xhr.__lcBisectUrl || "";
+      const endpoints = config?.VERDICT_ENDPOINTS;
+      if (endpoints && url) {
+        const isSubmit = url.includes(endpoints.SUBMIT_PATH_MARKER);
+        const isRun = url.includes(endpoints.RUN_PATH_MARKER);
+        const isCheck = isCheckUrl(url);
+        if (isSubmit || isRun || isCheck) {
+          xhr.addEventListener(
+            "load",
+            () => {
+              try {
+                if (xhr.status < 200 || xhr.status >= 300) return;
+                let payload = null;
+                if (xhr.responseType === "json" && xhr.response && typeof xhr.response === "object") {
+                  payload = xhr.response;
+                } else {
+                  payload = JSON.parse(xhr.responseText);
+                }
+                if (isSubmit) {
+                  lastTriggerSource = "submit";
+                  handleSubmissionPayload("submit", payload);
+                } else if (isRun) {
+                  lastTriggerSource = "run";
+                  handleSubmissionPayload("run", payload);
+                } else if (isCheck) {
+                  handleCheckPayload(url, payload);
+                }
+              } catch {
+                // Ignore non-JSON/partial responses.
+              }
+            },
+            { once: true }
+          );
+        }
+      }
+      return origSend.apply(this, arguments);
+    };
+  }
+
   function startWatching() {
     if (started) return;
     started = true;
     installHistoryHooks();
     installFetchHook();
+    installXhrHook();
 
     // Monaco mounts asynchronously after document_idle; poll briefly until ready.
     const MAX_POLLS = 80;

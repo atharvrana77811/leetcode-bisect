@@ -3,34 +3,16 @@
   "name": "LeetCode Bisect",
   "version": "0.0.1",
   "description": "Passively records LeetCode coding sessions to pinpoint the first edit that introduced a bug.",
-  "permissions": ["storage"],
-  "host_permissions": ["https://generativelanguage.googleapis.com/*"],
+  "permissions": ["storage", "scripting"],
+  "host_permissions": [
+    "https://leetcode.com/*",
+    "https://generativelanguage.googleapis.com/*"
+  ],
   "background": {
     "service_worker": "src/background.js"
   },
   "options_ui": {
     "page": "src/options.html",
     "open_in_tab": true
-  },
-  "content_scripts": [
-    {
-      "matches": ["https://leetcode.com/problems/*"],
-      "js": ["src/page-bridge.js"],
-      "run_at": "document_idle",
-      "world": "MAIN"
-    },
-    {
-      "matches": ["https://leetcode.com/problems/*"],
-      "js": [
-        "src/selectors.js",
-        "src/diff.js",
-        "src/verdict.js",
-        "src/session.js",
-        "src/storage.js",
-        "src/analyzer.js",
-        "src/content.js"
-      ],
-      "run_at": "document_idle"
-    }
-  ]
+  }
 }

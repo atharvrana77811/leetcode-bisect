@@ -9,6 +9,10 @@ const {
   estimateBytes,
   getAnalyses,
   appendAnalysis,
+  cacheActiveSession,
+  getCachedSession,
+  clearCachedSession,
+  writeBatch,
   ANALYSES_KEY,
 } = require("../src/storage.js");
 
@@ -103,6 +107,33 @@ test("appendAnalysis stores records under the analyses key, capped to the newest
   const sessions = await getAllProblemSessions({ storageArea });
   assert.deepEqual(sessions, {}, "analyses must not leak into the sessions export shape");
   assert.ok(ANALYSES_KEY.startsWith("lc_bisect_analyses"));
+});
+
+test("session cache stores, reads, and clears the active session without touching local", async () => {
+  const cacheArea = createMockStorageArea();
+  cacheArea.remove = async (key) => {
+    cacheArea._removed = (cacheArea._removed || []).concat(key);
+  };
+  const session = { id: "s1", problemSlug: "two-sum", snapshots: [{ index: 0 }] };
+  assert.equal(await cacheActiveSession(session, { cacheArea }), true);
+  const cached = await getCachedSession("two-sum", { cacheArea });
+  assert.equal(cached.id, "s1");
+  assert.equal(await clearCachedSession("two-sum", { cacheArea }), true);
+  assert.ok(cacheArea._removed[0].startsWith("lc_bisect_active:"));
+  assert.equal(await cacheActiveSession(session, { cacheArea: null }), false);
+});
+
+test("writeBatch performs one storageArea.set call for multiple keys", async () => {
+  const storageArea = createMockStorageArea();
+  let setCalls = 0;
+  const origSet = storageArea.set;
+  storageArea.set = async (obj) => {
+    setCalls += 1;
+    return origSet(obj);
+  };
+  await writeBatch({ a: 1, b: 2 }, { storageArea });
+  assert.equal(setCalls, 1);
+  assert.deepEqual(await storageArea.get(null), { a: 1, b: 2 });
 });
 
 test("getAllProblemSessions returns sessions grouped by problem slug", async () => {

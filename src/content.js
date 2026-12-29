@@ -1,9 +1,12 @@
 /**
  * Content script (ISOLATED world) for LeetCode problem pages.
- * M4: Adds minimal "Where did I go wrong?" button triggering Gemini timeline analysis on click.
- * M6: The button is a clickable cartoon mascot near Run/Submit (per-problem placement).
+ * Injected programmatically by background.js only on /problems/* pages.
+ * Cat states: sleeping (no verdict), key (BYOK needed), idle, thinking, slow, happy, sad.
  */
 (() => {
+  if (window.__LC_BISECT_CONTENT_LOADED__) return;
+  window.__LC_BISECT_CONTENT_LOADED__ = true;
+
   const SELECTORS =
     typeof LC_BISECT_SELECTORS !== "undefined" ? LC_BISECT_SELECTORS : null;
   const DIFF = typeof LC_BISECT_DIFF !== "undefined" ? LC_BISECT_DIFF : null;
@@ -15,10 +18,11 @@
     typeof LC_BISECT_STORAGE !== "undefined" ? LC_BISECT_STORAGE : null;
   const ANALYZER =
     typeof LC_BISECT_ANALYZER !== "undefined" ? LC_BISECT_ANALYZER : null;
+  const STATS = typeof LC_BISECT_STATS !== "undefined" ? LC_BISECT_STATS : null;
 
   console.log("[leetcode-bisect] loaded", window.location.href);
 
-  if (!SELECTORS || !DIFF || !VERDICT || !SESSION || !STORAGE || !ANALYZER) {
+  if (!SELECTORS || !DIFF || !VERDICT || !SESSION || !STORAGE || !ANALYZER || !STATS) {
     console.warn("[leetcode-bisect] Missing required modules in ISOLATED world", {
       SELECTORS: !!SELECTORS,
       DIFF: !!DIFF,
@@ -26,6 +30,7 @@
       SESSION: !!SESSION,
       STORAGE: !!STORAGE,
       ANALYZER: !!ANALYZER,
+      STATS: !!STATS,
     });
     return;
   }
@@ -33,6 +38,21 @@
   const BUTTON_ID = "lc-bisect-analyze-btn";
   const MASCOT_STYLE_ID = "lc-bisect-mascot-style";
   const PANEL_ID = "lc-bisect-result-panel";
+  const API_KEY_STORAGE = "lc_bisect_gemini_api_key";
+  const LITE_MODEL = "gemini-3.5-flash-lite";
+  const SLOW_RESPONSE_MS = 8000;
+  const PERSIST_BATCH_MS = 400;
+
+  const MASCOT_STATES = ["idle", "thinking", "happy", "sad", "sleeping", "key", "slow"];
+  const MASCOT_TITLES = {
+    idle: "Where did I go wrong?",
+    thinking: "Analyzing your edit timeline...",
+    happy: "Click to see the answer",
+    sad: "Something went wrong — click to try again",
+    sleeping: "Run a failing attempt first",
+    key: "Add your free Gemini key",
+    slow: "Still waiting — use the button in the panel to switch to the lite model",
+  };
 
   let recorder = null;
   let activeSlug = null;
@@ -41,26 +61,87 @@
   // Cat click resets it (fresh first error); panel Next button continues it.
   let analysisSequence = null;
 
-  function persistSession(session, snapshot, verdict) {
-    STORAGE.upsertSession(session)
+  // Mascot availability state (computed from recorded sessions + key presence).
+  let mascotInfo = {
+    checked: false,
+    slug: null,
+    hasFailing: false,
+    slowAcceptedVerdict: null,
+  };
+  let mascotCheckSeq = 0;
+  let mascotApplySeq = 0;
+  let analysisInFlight = false;
+  let analysisToken = 0;
+  let slowTimer = null;
+  // Keeps the just-accepted session around for instant "Which edit made it slower?"
+  // clicks before the async local-storage flush finishes.
+  let lastAcceptedTarget = null;
+
+  // Coalesce local-storage writes: snapshots update chrome.storage.session
+  // immediately and local storage at most every PERSIST_BATCH_MS (or on verdict/end).
+  let pendingPersist = null;
+  let pendingPersistTimer = null;
+
+  function logPersist(saved, snapshot, verdict) {
+    if (snapshot) {
+      console.log("[leetcode-bisect] snapshot saved", {
+        problemSlug: saved.problemSlug,
+        sessionId: saved.id,
+        index: snapshot.index,
+        linesAdded: snapshot.linesAdded,
+        linesRemoved: snapshot.linesRemoved,
+        codeLength: snapshot.codeLength,
+      });
+    }
+    if (verdict) {
+      console.log("[leetcode-bisect] verdict captured", verdict);
+    }
+  }
+
+  function flushPersist() {
+    if (pendingPersistTimer !== null) {
+      clearTimeout(pendingPersistTimer);
+      pendingPersistTimer = null;
+    }
+    const pending = pendingPersist;
+    pendingPersist = null;
+    if (!pending) return null;
+    const { session, snapshot, verdict, clearCache } = pending;
+    return STORAGE.upsertSession(session)
       .then(() => {
-        if (snapshot) {
-          console.log("[leetcode-bisect] snapshot saved", {
-            problemSlug: session.problemSlug,
-            sessionId: session.id,
-            index: snapshot.index,
-            linesAdded: snapshot.linesAdded,
-            linesRemoved: snapshot.linesRemoved,
-            codeLength: snapshot.codeLength,
-          });
-        }
-        if (verdict) {
-          console.log("[leetcode-bisect] verdict captured", verdict);
+        logPersist(session, snapshot, verdict);
+        if (
+          clearCache &&
+          typeof STORAGE.clearCachedSession === "function"
+        ) {
+          STORAGE.clearCachedSession(session.problemSlug).catch(() => {});
         }
       })
       .catch((err) => {
         console.warn("[leetcode-bisect] storage save failed", err);
       });
+  }
+
+  function persistSession(session, snapshot, verdict) {
+    if (session && !session.endedAt && typeof STORAGE.cacheActiveSession === "function") {
+      STORAGE.cacheActiveSession(session).catch(() => {});
+    }
+    if (pendingPersist && pendingPersist.session?.id !== session?.id) {
+      flushPersist();
+    }
+    pendingPersist = {
+      session,
+      snapshot,
+      verdict,
+      clearCache: Boolean(session?.endedAt),
+    };
+    if (verdict || session?.endedAt) {
+      flushPersist();
+      return;
+    }
+    if (pendingPersistTimer === null) {
+      pendingPersistTimer = setTimeout(flushPersist, PERSIST_BATCH_MS);
+    }
   }
 
   function startSessionForSlug(slug, language = null) {
@@ -84,6 +165,7 @@
       sessionId: recorder.getSession().id,
     });
     scheduleProblemContextCapture(slug);
+    refreshMascotState();
   }
 
   function clearContextCaptureRetry() {
@@ -153,6 +235,10 @@
     const nextSlug = SELECTORS.extractProblemSlug(pathname);
     if (!nextSlug) {
       endCurrentSession("navigation");
+      setMascotState("sleeping", {
+        disabled: true,
+        title: "Open a LeetCode problem to use the cat",
+      });
       return;
     }
     if (nextSlug !== activeSlug) {
@@ -196,9 +282,27 @@
 
     if (saved.verdict === "Accepted" && saved.source === "submit") {
       console.log("[leetcode-bisect] verdict captured (Accepted -> session ended)", saved);
+      const slug = activeSlug;
+      const completedSession = recorder.getSession();
+      const feedback = STATS.acceptedPerformanceFeedback(saved);
+      lastAcceptedTarget = { slug, session: completedSession, verdict: saved };
       recorder = null;
       activeSlug = null;
+      if (feedback) renderAcceptedFeedback(saved);
+      mascotInfo = {
+        checked: true,
+        slug,
+        hasFailing: false,
+        slowAcceptedVerdict:
+          feedback && (feedback.slow || feedback.heavy) ? saved : null,
+      };
+      applyMascotStateFromInfo();
+      // Re-sync with persisted sessions once the immediate flush lands.
+      setTimeout(() => refreshMascotState(), PERSIST_BATCH_MS + 100);
+      return;
     }
+
+    refreshMascotState();
   }
 
   function getOrCreatePanel() {
@@ -247,7 +351,7 @@
     closeBtn.textContent = "Close";
     closeBtn.onclick = () => {
       panel.remove();
-      setMascotState("idle");
+      if (!analysisInFlight) refreshMascotState();
     };
     header.append(title, closeBtn);
 
@@ -275,6 +379,35 @@
     for (let i = stored.length - 1; i >= 0; i -= 1) {
       const failing = ANALYZER.findLatestFailingVerdict(stored[i]);
       if (failing) return { session: stored[i], failingVerdict: failing };
+    }
+    return null;
+  }
+
+  async function findAcceptedSessionToAnalyze(slug) {
+    const pick = (session) => {
+      if (!session || !Array.isArray(session.verdicts)) return null;
+      for (let i = session.verdicts.length - 1; i >= 0; i -= 1) {
+        const v = session.verdicts[i];
+        if (v && v.verdict === "Accepted" && v.source === "submit") return v;
+      }
+      return null;
+    };
+
+    if (recorder) {
+      const active = recorder.getSession();
+      const accepted = pick(active);
+      if (accepted) return { session: active, acceptedVerdict: accepted };
+    }
+    if (lastAcceptedTarget && lastAcceptedTarget.slug === slug) {
+      return {
+        session: lastAcceptedTarget.session,
+        acceptedVerdict: lastAcceptedTarget.verdict,
+      };
+    }
+    const stored = await STORAGE.getProblemSessions(slug);
+    for (let i = stored.length - 1; i >= 0; i -= 1) {
+      const accepted = pick(stored[i]);
+      if (accepted) return { session: stored[i], acceptedVerdict: accepted };
     }
     return null;
   }
@@ -324,11 +457,211 @@
     });
   }
 
+  // ---------- Inline BYOK walkthrough ----------
+
+  function openByokPanel() {
+    setMascotState("key", {
+      disabled: false,
+      title: "Add your free Gemini key to wake the cat",
+    });
+    renderPanel((panel) => {
+      const intro = document.createElement("p");
+      intro.style.margin = "0 0 8px";
+      intro.textContent =
+        "The cat needs a free Gemini API key. It is stored only in this browser and never shared.";
+      panel.appendChild(intro);
+
+      const ol = document.createElement("ol");
+      ol.style.cssText = "margin:0;padding-left:18px;line-height:1.7;";
+
+      const step1 = document.createElement("li");
+      step1.append("Open Google AI Studio and create a free API key. ");
+      const studioBtn = document.createElement("button");
+      studioBtn.type = "button";
+      studioBtn.textContent = "Open AI Studio ↗";
+      studioBtn.addEventListener("click", () => {
+        chrome.runtime.sendMessage({ type: "OPEN_AI_STUDIO" });
+      });
+      step1.appendChild(studioBtn);
+      ol.appendChild(step1);
+
+      const step2 = document.createElement("li");
+      step2.textContent = "Copy the key (starts with AIza...).";
+      ol.appendChild(step2);
+
+      const step3 = document.createElement("li");
+      step3.textContent = "Paste it here — it is tested automatically:";
+      const input = document.createElement("input");
+      input.type = "password";
+      input.placeholder = "AIza...";
+      input.autocomplete = "off";
+      input.style.cssText =
+        "display:block;width:100%;box-sizing:border-box;margin-top:6px;padding:6px 8px;background:#111;color:#f0f0f0;border:1px solid #666;border-radius:4px;";
+      const status = document.createElement("p");
+      status.style.cssText = "margin:6px 0 0;font-size:12px;min-height:16px;";
+      const setStatus = (text, tone) => {
+        status.textContent = text;
+        status.style.color = tone === "ok" ? "#4ade80" : tone === "err" ? "#fca5a5" : "#fcd34d";
+      };
+      let busy = false;
+      const testAndSave = async () => {
+        if (busy) return;
+        const key = input.value.trim();
+        if (!key) {
+          setStatus("Paste your key first.", "err");
+          return;
+        }
+        busy = true;
+        setStatus("Testing key with Gemini...", "wait");
+        let resp;
+        try {
+          resp = await chrome.runtime.sendMessage({ type: "SETUP_API_KEY", apiKey: key });
+        } catch (err) {
+          resp = { ok: false, error: err.message };
+        }
+        busy = false;
+        if (!resp?.ok) {
+          setStatus(resp?.error || "Key test failed. Check the key and try again.", "err");
+          return;
+        }
+        setStatus(
+          `✓ Key works and was saved (model: ${resp.model}). You're ready — close this panel and click the cat after a failing attempt.`,
+          "ok"
+        );
+        input.disabled = true;
+        testBtn.disabled = true;
+        refreshMascotState();
+      };
+
+      input.addEventListener("paste", () => {
+        setTimeout(testAndSave, 0);
+      });
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          testAndSave();
+        }
+      });
+      const testBtn = document.createElement("button");
+      testBtn.type = "button";
+      testBtn.textContent = "Test & save key";
+      testBtn.style.marginTop = "6px";
+      testBtn.addEventListener("click", testAndSave);
+      const optsBtn = document.createElement("button");
+      optsBtn.type = "button";
+      optsBtn.textContent = "Open full Options";
+      optsBtn.style.cssText = "margin:6px 0 0 6px;";
+      optsBtn.addEventListener("click", () => {
+        chrome.runtime.sendMessage({ type: "OPEN_OPTIONS" });
+      });
+      step3.append(input, status, testBtn, optsBtn);
+      ol.appendChild(step3);
+
+      panel.appendChild(ol);
+    });
+  }
+
+  // ---------- Accepted-but-slow feedback ----------
+
+  function renderAcceptedFeedback(verdict) {
+    const feedback = STATS.acceptedPerformanceFeedback(verdict);
+    if (!feedback) return;
+    renderPanel((panel) => {
+      renderTextLine(panel, "Accepted", feedback.summary);
+      if (feedback.hint) {
+        const hint = document.createElement("p");
+        hint.style.cssText =
+          "margin:8px 0;padding:8px;border-left:3px solid #f0b429;background:#2b2415;color:#fde68a;";
+        hint.textContent = feedback.hint;
+        panel.appendChild(hint);
+
+        const bisectBtn = document.createElement("button");
+        bisectBtn.type = "button";
+        bisectBtn.textContent = "Which edit made it slower?";
+        bisectBtn.style.cssText = "margin-top:8px;padding:6px 12px;cursor:pointer;";
+        bisectBtn.addEventListener("click", () =>
+          handleAnalyzeClick({ complexityOnly: true })
+        );
+        panel.appendChild(bisectBtn);
+      } else {
+        const ok = document.createElement("p");
+        ok.style.margin = "6px 0";
+        ok.textContent = "Runtime and memory are not in the bottom 30% — nice.";
+        panel.appendChild(ok);
+      }
+    });
+  }
+
+  // ---------- Slow-response switch ----------
+
+  function clearSlowTimer() {
+    if (slowTimer !== null) {
+      clearTimeout(slowTimer);
+      slowTimer = null;
+    }
+  }
+
+  function showSlowResponseBanner(options) {
+    const panel = getOrCreatePanel();
+    let banner = document.getElementById("lc-bisect-slow-banner");
+    if (!banner) {
+      banner = document.createElement("div");
+      banner.id = "lc-bisect-slow-banner";
+      banner.style.cssText =
+        "margin-top:10px;padding:8px;border:1px solid #f0b429;border-radius:6px;background:#2b2415;color:#fde68a;font-size:12px;";
+      const text = document.createElement("p");
+      text.style.margin = "0 0 6px";
+      text.textContent = "Still waiting after 8s — the current model may be slow.";
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = "Switch to gemini-3.5-flash-lite & retry";
+      btn.addEventListener("click", () => switchToLiteAndRetry(options));
+      banner.append(text, btn);
+      panel.appendChild(banner);
+    }
+    setMascotState("slow", {
+      disabled: false,
+      title: "Still waiting — switch to the lite model from the panel",
+    });
+  }
+
+  async function switchToLiteAndRetry(options) {
+    if (!analysisInFlight) return;
+    analysisToken += 1; // invalidate the slow in-flight response
+    clearSlowTimer();
+    analysisInFlight = false;
+    try {
+      await chrome.runtime.sendMessage({ type: "SET_MODEL", model: LITE_MODEL });
+    } catch {
+      // If saving the model fails, retry still uses the current model.
+    }
+    handleAnalyzeClick({
+      continueSequence: Boolean(options && options.continueSequence),
+      complexityOnly: Boolean(options && options.complexityOnly),
+    });
+  }
+
+  function finishAnalysis(token) {
+    if (token !== analysisToken) return;
+    clearSlowTimer();
+    analysisInFlight = false;
+  }
+
   async function handleAnalyzeClick(options) {
     const continueSequence = Boolean(options && options.continueSequence);
+    const complexityOnly = Boolean(options && options.complexityOnly);
     const slug = activeSlug || SELECTORS.extractProblemSlug(window.location.pathname);
-    if (!slug) return;
-    setMascotState("thinking");
+    if (!slug || analysisInFlight) return;
+
+    const token = ++analysisToken;
+    analysisInFlight = true;
+    mascotCheckSeq += 1;
+    mascotApplySeq += 1;
+    clearSlowTimer();
+    setMascotState("thinking", {
+      disabled: true,
+      title: "Analyzing your edit timeline...",
+    });
 
     renderPanel((panel) => {
       const msg = document.createElement("p");
@@ -336,19 +669,34 @@
       panel.appendChild(msg);
     });
 
+    slowTimer = setTimeout(() => {
+      if (analysisInFlight && token === analysisToken) {
+        showSlowResponseBanner(options);
+      }
+    }, SLOW_RESPONSE_MS);
+
     tryCaptureProblemContext(slug);
-    const target = await findSessionToAnalyze(slug);
+    const target = complexityOnly
+      ? await findAcceptedSessionToAnalyze(slug)
+      : await findSessionToAnalyze(slug);
+    if (token !== analysisToken) return;
     if (!target) {
       renderPanel((panel) => {
         const msg = document.createElement("p");
         msg.textContent = "No failing Run or Submit verdict recorded for this problem yet.";
         panel.appendChild(msg);
       });
-      setMascotState("sad");
+      setMascotState("sad", { disabled: true, title: "Run a failing attempt first" });
+      finishAnalysis(token);
+      refreshMascotState();
       return;
     }
 
-    const sequenceKey = `${target.session.id}:${target.failingVerdict.submissionId || target.failingVerdict.verdict}:${target.failingVerdict.snapshotIndex ?? "?"}`;
+    const verdict = complexityOnly ? target.acceptedVerdict : target.failingVerdict;
+    const mode = complexityOnly ? "complexity" : ANALYZER.choosePromptMode(verdict);
+    const sequenceKey = `${target.session.id}:${verdict.submissionId || verdict.verdict}:${
+      verdict.snapshotIndex ?? "?"
+    }:${mode}`;
     if (
       !continueSequence ||
       !analysisSequence ||
@@ -363,7 +711,8 @@
       title: domContext.title || target.session.problemTitle || slug,
       statement: domContext.statement || target.session.problemStatement || "",
       session: target.session,
-      failingVerdict: target.failingVerdict,
+      failingVerdict: verdict,
+      mode,
       excludeBugs: analysisSequence.excludedBugs.map((bug) => ({ ...bug })),
     });
 
@@ -373,7 +722,9 @@
         msg.textContent = "No edit snapshots recorded after the initial code yet.";
         panel.appendChild(msg);
       });
-      setMascotState("sad");
+      setMascotState("sad", { disabled: true, title: "No edit snapshots yet" });
+      finishAnalysis(token);
+      refreshMascotState();
       return;
     }
 
@@ -385,14 +736,18 @@
         validIndices,
       });
     } catch (err) {
+      if (token !== analysisToken) return;
       renderPanel((panel) => {
         const msg = document.createElement("p");
         msg.textContent = `Extension error: ${err.message}`;
         panel.appendChild(msg);
       });
-      setMascotState("sad");
+      setMascotState("sad", { disabled: true, title: "Click to try again" });
+      finishAnalysis(token);
+      refreshMascotState();
       return;
     }
+    if (token !== analysisToken) return;
 
     if (!response?.ok) {
       renderPanel((panel) => {
@@ -401,14 +756,30 @@
         panel.appendChild(msg);
 
         if (response?.errorCode === "MISSING_API_KEY") {
+          const setupBtn = document.createElement("button");
+          setupBtn.type = "button";
+          setupBtn.textContent = "Add key here";
+          setupBtn.onclick = () => openByokPanel();
+          panel.appendChild(setupBtn);
+
           const optsBtn = document.createElement("button");
           optsBtn.type = "button";
           optsBtn.textContent = "Open Options";
+          optsBtn.style.marginLeft = "6px";
           optsBtn.onclick = () => chrome.runtime.sendMessage({ type: "OPEN_OPTIONS" });
           panel.appendChild(optsBtn);
         }
       });
-      setMascotState("sad");
+      if (response?.errorCode === "MISSING_API_KEY") {
+        setMascotState("key", {
+          disabled: false,
+          title: "Add your free Gemini key to wake the cat",
+        });
+      } else {
+        setMascotState("sad", { disabled: true, title: "Click to try again" });
+      }
+      finishAnalysis(token);
+      if (response?.errorCode !== "MISSING_API_KEY") refreshMascotState();
       return;
     }
 
@@ -425,21 +796,42 @@
       typeof r.why_it_is_wrong === "string" &&
       /return -1|no further distinct|no other distinct bug/i.test(r.why_it_is_wrong);
     if (r.first_bad_snapshot_index === -1 || alreadyShown || modelSaysNoFurther) {
-      setMascotState("happy");
+      setMascotState("happy", { disabled: false, title: "No further distinct error found" });
       renderPanel((panel) => {
         const msg = document.createElement("p");
         msg.textContent = "No further distinct error found in this timeline.";
         panel.appendChild(msg);
       });
+      finishAnalysis(token);
       return;
     }
 
-    setMascotState("happy");
+    setMascotState("happy", { disabled: false, title: "Click to see the answer" });
+    const record = {
+      sessionId: target.session.id,
+      problemSlug: target.session.problemSlug || slug,
+      verdictSnapshotIndex: verdict.snapshotIndex ?? null,
+      firstBadSnapshotIndex: r.first_bad_snapshot_index,
+      verdict: verdict.verdict,
+      mode,
+      why: r.why_it_is_wrong,
+      what: r.what_to_do_instead,
+      optimalComplexity: r.optimal_complexity || "",
+      confidence: r.confidence,
+      timestamp: Date.now(),
+    };
+
     renderPanel((panel) => {
       renderTextLine(panel, "First bad snapshot", `#${r.first_bad_snapshot_index}`);
       renderTextLine(panel, "Confidence", r.confidence);
       renderTextLine(panel, "Why it is wrong", r.why_it_is_wrong);
       renderTextLine(panel, "What to do instead", r.what_to_do_instead);
+      if (r.optimal_complexity) {
+        renderTextLine(panel, "Optimal approach", r.optimal_complexity);
+      }
+      const coachingSlot = document.createElement("div");
+      coachingSlot.id = "lc-bisect-coaching";
+      panel.appendChild(coachingSlot);
 
       const nextBtn = document.createElement("button");
       nextBtn.type = "button";
@@ -456,38 +848,73 @@
       index: r.first_bad_snapshot_index,
       why: r.why_it_is_wrong,
     });
+    finishAnalysis(token);
+    saveAnalysisAndCoach(record, token);
+  }
+
+  async function saveAnalysisAndCoach(record, token) {
+    try {
+      const existing =
+        typeof STORAGE.getAnalyses === "function" ? await STORAGE.getAnalyses() : [];
+      const coaching = STATS.mistakeCoaching(existing, record, record.timestamp);
+      if (coaching && token === analysisToken) {
+        const slot = document.getElementById("lc-bisect-coaching");
+        if (slot) {
+          const p = document.createElement("p");
+          p.style.cssText =
+            "margin:8px 0;padding:6px 8px;border-left:3px solid #f0b429;background:#2a2a2a;";
+          p.textContent = coaching.message;
+          slot.appendChild(p);
+        }
+      }
+    } catch {
+      // Coaching is a nice-to-have; never block saving the analysis.
+    }
     if (typeof STORAGE.appendAnalysis === "function") {
-      STORAGE.appendAnalysis({
-        sessionId: target.session.id,
-        problemSlug: target.session.problemSlug || slug,
-        verdictSnapshotIndex: target.failingVerdict.snapshotIndex ?? null,
-        firstBadSnapshotIndex: r.first_bad_snapshot_index,
-        why: r.why_it_is_wrong,
-        what: r.what_to_do_instead,
-        confidence: r.confidence,
-        timestamp: Date.now(),
-      }).catch((err) => console.warn("[leetcode-bisect] analysis save failed", err));
+      STORAGE.appendAnalysis(record).catch((err) =>
+        console.warn("[leetcode-bisect] analysis save failed", err)
+      );
     }
   }
+
+  // ---------- Cat mascot ----------
 
   // Original hand-coded SVG cat (black cat peeking over an edge, big green
   // eyes) drawn for this extension — not the Adobe Stock preview asset.
   function mascotSvg(state) {
-    const effectiveState = ["idle", "thinking", "happy", "sad"].includes(state) ? state : "idle";
+    const effectiveState = MASCOT_STATES.includes(state) ? state : "idle";
     const leftEar =
-      effectiveState === "sad" ? "13,37 16,23 29,31" : "13,36 17,15 30,30";
+      effectiveState === "sad" || effectiveState === "sleeping"
+        ? "13,37 16,23 29,31"
+        : "13,36 17,15 30,30";
     const rightEar =
-      effectiveState === "sad" ? "51,37 48,23 35,31" : "51,36 47,15 34,30";
+      effectiveState === "sad" || effectiveState === "sleeping"
+        ? "51,37 48,23 35,31"
+        : "51,36 47,15 34,30";
 
     let eyes;
     let mouth;
+    let overlay = "";
     if (effectiveState === "happy") {
       eyes =
         '<path d="M17 44 q6 -6 12 0" fill="none" stroke="#9be15d" stroke-width="2.6" stroke-linecap="round"/><path d="M35 44 q6 -6 12 0" fill="none" stroke="#9be15d" stroke-width="2.6" stroke-linecap="round"/>';
       mouth =
         '<path d="M27 52 q2.5 2.5 5 0 q2.5 2.5 5 0" fill="none" stroke="#8896a3" stroke-width="1.8" stroke-linecap="round"/>';
+    } else if (effectiveState === "sleeping") {
+      eyes =
+        '<path d="M17 44 q6 4 12 0" fill="none" stroke="#9be15d" stroke-width="2.2" stroke-linecap="round"/><path d="M35 44 q6 4 12 0" fill="none" stroke="#9be15d" stroke-width="2.2" stroke-linecap="round"/>';
+      mouth =
+        '<path d="M28 53 h8" fill="none" stroke="#8896a3" stroke-width="1.8" stroke-linecap="round"/>';
+      overlay =
+        '<path d="M45 22 l4 -4 l0 4 l4 0 l-4 4 l0 -4 z" fill="#8896a3" opacity="0.8"/>';
     } else {
-      const pupilShift = { idle: [1, 1], thinking: [-1, -2], sad: [0, 2] }[effectiveState];
+      const pupilShift = {
+        idle: [1, 1],
+        thinking: [-1, -2],
+        sad: [0, 2],
+        key: [1, 0],
+        slow: [0, 1],
+      }[effectiveState] || [1, 1];
       const [dx, dy] = pupilShift;
       eyes =
         `<circle cx="23" cy="43" r="6.5" fill="#9be15d"/><circle cx="41" cy="43" r="6.5" fill="#9be15d"/>` +
@@ -499,16 +926,147 @@
           : effectiveState === "sad"
             ? '<path d="M27 55 q5 -4 10 0" fill="none" stroke="#8896a3" stroke-width="1.8" stroke-linecap="round"/>'
             : '<path d="M28 52 q2 2 4 0 q2 2 4 0" fill="none" stroke="#8896a3" stroke-width="1.8" stroke-linecap="round"/>';
+      if (effectiveState === "key") {
+        overlay =
+          '<circle cx="52" cy="53" r="5" fill="#f7c948" stroke="#14181d" stroke-width="1.4"/><rect x="56" y="51.8" width="6" height="2.4" fill="#f7c948" stroke="#14181d" stroke-width="0.8"/><rect x="58.5" y="54" width="1.8" height="3" fill="#f7c948"/><circle cx="51" cy="52.5" r="1.5" fill="#14181d"/>';
+      } else if (effectiveState === "slow") {
+        overlay = '<path d="M48 24 l3 4 l-2 3" fill="none" stroke="#f0b429" stroke-width="1.6" stroke-linecap="round"/>';
+      }
     }
 
-    return `<svg width="38" height="38" viewBox="0 0 64 64" role="img" aria-hidden="true"><rect x="3" y="3" width="58" height="58" rx="12" fill="#f7c948"/><polygon points="${leftEar}" fill="#14181d"/><polygon points="${rightEar}" fill="#14181d"/><ellipse cx="32" cy="45" rx="21" ry="17" fill="#14181d"/><path d="M27 30 l2.5 3 2.5-3 2.5 3 2.5-3" fill="none" stroke="#14181d" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 47 L21 45 M10 52 L21 50 M55 47 L43 45 M54 52 L43 50" stroke="#14181d" stroke-width="1.3" stroke-linecap="round"/>${eyes}<path d="M29.5 48.5 h5 l-2.5 3 Z" fill="#3d4a59"/>${mouth}<path d="M6 58 H58" stroke="#14181d" stroke-width="1.6"/><ellipse cx="19" cy="58" rx="6" ry="4.2" fill="#14181d"/><ellipse cx="45" cy="58" rx="6" ry="4.2" fill="#14181d"/><path d="M16.5 55.5 v3 M21 55.5 v3 M42.5 55.5 v3 M47 55.5 v3" stroke="#f7c948" stroke-width="1.2" stroke-linecap="round"/></svg>`;
+    return `<svg width="38" height="38" viewBox="0 0 64 64" role="img" aria-hidden="true"><rect x="3" y="3" width="58" height="58" rx="12" fill="#f7c948"/><polygon points="${leftEar}" fill="#14181d"/><polygon points="${rightEar}" fill="#14181d"/><ellipse cx="32" cy="45" rx="21" ry="17" fill="#14181d"/><path d="M27 30 l2.5 3 2.5-3 2.5 3 2.5-3" fill="none" stroke="#14181d" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 47 L21 45 M10 52 L21 50 M55 47 L43 45 M54 52 L43 50" stroke="#14181d" stroke-width="1.3" stroke-linecap="round"/>${eyes}<path d="M29.5 48.5 h5 l-2.5 3 Z" fill="#3d4a59"/>${mouth}<path d="M6 58 H58" stroke="#14181d" stroke-width="1.6"/><ellipse cx="19" cy="58" rx="6" ry="4.2" fill="#14181d"/><ellipse cx="45" cy="58" rx="6" ry="4.2" fill="#14181d"/><path d="M16.5 55.5 v3 M21 55.5 v3 M42.5 55.5 v3 M47 55.5 v3" stroke="#f7c948" stroke-width="1.2" stroke-linecap="round"/>${overlay}</svg>`;
   }
 
-  function setMascotState(state) {
+  function setMascotState(state, opts = {}) {
     const btn = document.getElementById(BUTTON_ID);
     if (!btn) return;
-    btn.dataset.mascotState = state;
-    btn.innerHTML = mascotSvg(state);
+    const effectiveState = MASCOT_STATES.includes(state) ? state : "idle";
+    btn.dataset.mascotState = effectiveState;
+    btn.innerHTML = mascotSvg(effectiveState);
+    const disabled = opts.disabled !== undefined ? Boolean(opts.disabled) : false;
+    btn.disabled = disabled;
+    btn.setAttribute("aria-disabled", disabled ? "true" : "false");
+    const title = opts.title || MASCOT_TITLES[effectiveState] || MASCOT_TITLES.idle;
+    btn.title = title;
+    btn.setAttribute("aria-label", title);
+  }
+
+  function findSlowAcceptedVerdict(session) {
+    if (!session || !Array.isArray(session.verdicts)) return null;
+    for (let i = session.verdicts.length - 1; i >= 0; i -= 1) {
+      const v = session.verdicts[i];
+      if (!v || typeof v.verdict !== "string") continue;
+      if (v.verdict === "Accepted" && v.source === "submit") {
+        const feedback = STATS.acceptedPerformanceFeedback(v);
+        return feedback && (feedback.slow || feedback.heavy) ? v : null;
+      }
+    }
+    return null;
+  }
+
+  async function hasApiKey() {
+    try {
+      const data = await chrome.storage.local.get(API_KEY_STORAGE);
+      return Boolean((data?.[API_KEY_STORAGE] || "").trim());
+    } catch {
+      return false;
+    }
+  }
+
+  async function applyMascotStateFromInfo() {
+    const info = mascotInfo;
+    const seq = ++mascotApplySeq;
+    const keyPresent = await hasApiKey();
+    if (seq !== mascotApplySeq) return;
+    if (analysisInFlight) return;
+
+    if (!info.hasFailing && !info.slowAcceptedVerdict) {
+      // P0: never clickable without a failing (or flagged slow-accepted) verdict.
+      setMascotState("sleeping", {
+        disabled: true,
+        title: "Run a failing attempt first",
+      });
+    } else if (!keyPresent) {
+      setMascotState("key", {
+        disabled: false,
+        title: "Add your free Gemini key to wake the cat",
+      });
+    } else if (!info.hasFailing && info.slowAcceptedVerdict) {
+      setMascotState("idle", {
+        disabled: false,
+        title: "Accepted, but slow — click to see why",
+      });
+    } else {
+      setMascotState("idle", {
+        disabled: false,
+        title: "Where did I go wrong?",
+      });
+    }
+  }
+
+  async function refreshMascotState() {
+    const seq = ++mascotCheckSeq;
+    const slug = activeSlug || SELECTORS.extractProblemSlug(window.location.pathname);
+    if (!slug) return;
+
+    const info = {
+      checked: true,
+      slug,
+      hasFailing: false,
+      slowAcceptedVerdict: null,
+    };
+    if (recorder) {
+      const active = recorder.getSession();
+      if (ANALYZER.findLatestFailingVerdict(active)) {
+        info.hasFailing = true;
+      } else {
+        info.slowAcceptedVerdict = findSlowAcceptedVerdict(active);
+      }
+    }
+    if (!info.hasFailing && !info.slowAcceptedVerdict) {
+      try {
+        const stored = await STORAGE.getProblemSessions(slug);
+        for (let i = stored.length - 1; i >= 0; i -= 1) {
+          if (ANALYZER.findLatestFailingVerdict(stored[i])) {
+            info.hasFailing = true;
+            break;
+          }
+          if (!info.slowAcceptedVerdict) {
+            info.slowAcceptedVerdict = findSlowAcceptedVerdict(stored[i]);
+          }
+        }
+      } catch (err) {
+        console.warn("[leetcode-bisect] mascot availability check failed", err);
+      }
+    }
+    if (seq !== mascotCheckSeq) return;
+    mascotInfo = info;
+    await applyMascotStateFromInfo();
+  }
+
+  async function handleMascotClick() {
+    if (analysisInFlight) return;
+    const slug = activeSlug || SELECTORS.extractProblemSlug(window.location.pathname);
+    if (!slug) return;
+    if (!mascotInfo.checked || mascotInfo.slug !== slug) {
+      await refreshMascotState();
+    }
+    if (!mascotInfo.hasFailing && !mascotInfo.slowAcceptedVerdict) {
+      setMascotState("sleeping", {
+        disabled: true,
+        title: "Run a failing attempt first",
+      });
+      return;
+    }
+    if (!(await hasApiKey())) {
+      openByokPanel();
+      return;
+    }
+    if (!mascotInfo.hasFailing && mascotInfo.slowAcceptedVerdict) {
+      renderAcceptedFeedback(mascotInfo.slowAcceptedVerdict);
+      return;
+    }
+    handleAnalyzeClick();
   }
 
   function ensureMascotStyle() {
@@ -520,6 +1078,10 @@
 #${BUTTON_ID}:hover{filter:brightness(1.08)}
 #${BUTTON_ID}[data-mascot-state="thinking"]{animation-duration:.8s}
 #${BUTTON_ID}[data-mascot-state="sad"]{animation:none}
+#${BUTTON_ID}[data-mascot-state="sleeping"]{animation:none;opacity:.45;filter:grayscale(.7);cursor:not-allowed}
+#${BUTTON_ID}[data-mascot-state="key"]{animation:none}
+#${BUTTON_ID}[data-mascot-state="slow"]{animation-duration:1.6s}
+#${BUTTON_ID}:disabled{cursor:not-allowed}
 @keyframes lc-bisect-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
 @media (prefers-reduced-motion: reduce){#${BUTTON_ID}{animation:none}}
 `;
@@ -556,7 +1118,20 @@
 
     const existing = document.getElementById(BUTTON_ID);
     if (existing) {
-      if (existing.dataset.slug !== slug) placeMascot(existing, anchor, slug);
+      if (existing.dataset.slug !== slug) {
+        placeMascot(existing, anchor, slug);
+        mascotInfo = {
+          checked: false,
+          slug: null,
+          hasFailing: false,
+          slowAcceptedVerdict: null,
+        };
+        setMascotState("sleeping", {
+          disabled: true,
+          title: "Checking for a failed attempt...",
+        });
+        refreshMascotState();
+      }
       return;
     }
 
@@ -564,21 +1139,35 @@
     const btn = document.createElement("button");
     btn.id = BUTTON_ID;
     btn.type = "button";
-    btn.title = "Where did I go wrong?";
-    btn.setAttribute("aria-label", "Where did I go wrong?");
-    btn.dataset.mascotState = "idle";
-    btn.innerHTML = mascotSvg("idle");
-    btn.addEventListener("click", handleAnalyzeClick);
-
+    btn.addEventListener("click", handleMascotClick);
     placeMascot(btn, anchor, slug);
+    setMascotState("sleeping", {
+      disabled: true,
+      title: "Checking for a failed attempt...",
+    });
+    refreshMascotState();
+  }
+
+  // Scope the observer to the Submit button's container once it exists,
+  // falling back to body only until the button mounts.
+  let buttonObserver = null;
+  let observedRoot = null;
+
+  function observeForButton() {
+    ensureAnalyzeButton();
+    if (!document.body) return;
+    const submitBtn = document.querySelector(SELECTORS.SUBMIT_BUTTON_SELECTOR);
+    const anchor = submitBtn ? submitBtn.closest("[data-state]") || submitBtn : null;
+    const root = anchor?.parentElement || document.body;
+    if (buttonObserver && observedRoot === root) return;
+    if (buttonObserver) buttonObserver.disconnect();
+    observedRoot = root;
+    buttonObserver = new MutationObserver(() => observeForButton());
+    buttonObserver.observe(root, { childList: true, subtree: true });
   }
 
   function installButtonObserver() {
-    ensureAnalyzeButton();
-    const observer = new MutationObserver(() => {
-      ensureAnalyzeButton();
-    });
-    observer.observe(document.body, { childList: true, subtree: true });
+    observeForButton();
   }
 
   function sendInit() {
@@ -632,10 +1221,6 @@
     endCurrentSession("leave");
   });
 
-  syncRoute(window.location.href);
-  sendInit();
-  installButtonObserver();
-
   // Console inspection/export helpers (run in LeetCode Bisect context).
   window.__LC_BISECT_GET_CURRENT_SESSION__ = () =>
     recorder ? recorder.getSession() : null;
@@ -656,4 +1241,18 @@
     if (!slug) return null;
     return STORAGE.getStorageStats(slug);
   };
+
+  function boot() {
+    syncRoute(window.location.href);
+    sendInit();
+    installButtonObserver();
+    refreshMascotState();
+  }
+
+  // Programmatic injection may run while the document is still loading.
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot, { once: true });
+  } else {
+    boot();
+  }
 })();

@@ -36,9 +36,35 @@ test("normalizes observed Accepted submit payload with null failingCase", () => 
     totalCorrect: 110,
     totalTestcases: 110,
     runtime: "11 ms",
+    runtimePercentile: null,
+    memory: null,
+    memoryPercentile: null,
     snapshotIndex: null,
     failingCase: null,
   });
+});
+
+test("captures runtime/memory percentiles for Accepted-but-slow feedback", () => {
+  const res = normalizeVerdict(
+    {
+      status_code: 10,
+      status_msg: "Accepted",
+      state: "SUCCESS",
+      finished: true,
+      status_runtime: "544 ms",
+      runtime_percentile: 12.5,
+      status_memory: "43.1 MB",
+      memory_percentile: 28,
+      total_correct: 50,
+      total_testcases: 50,
+    },
+    { source: "submit" }
+  );
+  assert.equal(res.verdict, "Accepted");
+  assert.equal(res.runtime, "544 ms");
+  assert.equal(res.runtimePercentile, 12.5);
+  assert.equal(res.memory, "43.1 MB");
+  assert.equal(res.memoryPercentile, 28);
 });
 
 test("normalizes observed Wrong Answer payload and extracts failingCase", () => {

@@ -2,10 +2,15 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   selectMeaningfulSnapshots,
+  compressDiff,
   findLatestFailingVerdict,
+  formatFailingVerdict,
+  choosePromptMode,
   buildAnalysisPrompt,
   buildGeminiRequestBody,
   parseAndValidateAnalysis,
+  DEFAULT_MAX_STATEMENT_CHARS,
+  MAX_OUTPUT_TOKENS,
 } = require("../src/analyzer.js");
 
 test("selectMeaningfulSnapshots filters empty diffs, caps count head+tail, preserves original indices", () => {
@@ -180,6 +185,100 @@ test("parseAndValidateAnalysis accepts valid JSON and strips accidental fences",
   assert.equal(parsed.ok, true);
   assert.equal(parsed.result.first_bad_snapshot_index, 1);
   assert.equal(parsed.result.confidence, 0.92);
+});
+
+test("prompt places static instructions/schema before dynamic content and caps tokens/statement", () => {
+  const longStatement = "S".repeat(DEFAULT_MAX_STATEMENT_CHARS + 500);
+  const { promptText } = buildAnalysisPrompt({
+    title: "T",
+    statement: longStatement,
+    session: {
+      problemSlug: "two-sum",
+      language: "cpp",
+      initialCode: "class Solution {};",
+      snapshots: [{ index: 0, diff: "@@ -1 +1 @@\n-old\n+new", linesAdded: 1, linesRemoved: 1 }],
+      verdicts: [],
+    },
+    failingVerdict: {
+      verdict: "Wrong Answer",
+      snapshotIndex: 0,
+      failingCase: { input: "x", error: null },
+    },
+  });
+  assert.ok(promptText.startsWith("You are performing git-bisect"));
+  assert.ok(promptText.indexOf("## Output Format") < promptText.indexOf("## Problem:"));
+  assert.ok(promptText.indexOf("optimal_complexity") < promptText.indexOf("## Problem:"));
+  assert.equal(DEFAULT_MAX_STATEMENT_CHARS, 1500);
+  assert.ok(!promptText.includes("S".repeat(DEFAULT_MAX_STATEMENT_CHARS + 1)));
+
+  const req = buildGeminiRequestBody(promptText);
+  assert.equal(req.generationConfig.maxOutputTokens, MAX_OUTPUT_TOKENS);
+  assert.ok(req.generationConfig.responseJsonSchema.required.includes("optimal_complexity"));
+});
+
+test("compressDiff drops unchanged context lines but keeps hunk headers and edits", () => {
+  const diff = "@@ -1,4 +1,4 @@\n context one\n-old line\n+new line\n context two";
+  assert.equal(compressDiff(diff), "@@ -1,4 +1,4 @@\n-old line\n+new line");
+});
+
+test("complexity mode chooses a complexity prompt for TLE and formats Accepted percentiles", () => {
+  assert.equal(choosePromptMode({ verdict: "Time Limit Exceeded" }), "complexity");
+  assert.equal(choosePromptMode({ verdict: "Wrong Answer" }), "correctness");
+
+  const { promptText } = buildAnalysisPrompt({
+    title: "T",
+    statement: "S",
+    mode: "complexity",
+    session: {
+      problemSlug: "two-sum",
+      language: "cpp",
+      initialCode: "class Solution {};",
+      snapshots: [{ index: 0, diff: "@@ -1 +1 @@\n+for nested loop", linesAdded: 1, linesRemoved: 0 }],
+      verdicts: [],
+    },
+    failingVerdict: { verdict: "Time Limit Exceeded", snapshotIndex: 0 },
+  });
+  assert.match(promptText, /time-complexity problem/);
+  assert.match(promptText, /## Target Submission/);
+
+  const acceptedText = formatFailingVerdict({
+    verdict: "Accepted",
+    source: "submit",
+    runtime: "544 ms",
+    runtimePercentile: 12,
+    memoryPercentile: 25,
+    failingCase: null,
+  });
+  assert.match(acceptedText, /Runtime beats 12% of solutions/);
+  assert.match(acceptedText, /Memory beats 25% of solutions/);
+});
+
+test("parseAndValidateAnalysis reads optional optimal_complexity and rejects non-string values", () => {
+  const ok = parseAndValidateAnalysis(
+    JSON.stringify({
+      first_bad_snapshot_index: 0,
+      why_it_is_wrong: "off-by-one",
+      what_to_do_instead: "use i + 1",
+      confidence: 0.8,
+      optimal_complexity: "O(n) time, O(n) space with a hash map",
+    }),
+    [0]
+  );
+  assert.equal(ok.ok, true);
+  assert.equal(ok.result.optimal_complexity, "O(n) time, O(n) space with a hash map");
+
+  const bad = parseAndValidateAnalysis(
+    JSON.stringify({
+      first_bad_snapshot_index: 0,
+      why_it_is_wrong: "x",
+      what_to_do_instead: "y",
+      confidence: 0.5,
+      optimal_complexity: 42,
+    }),
+    [0]
+  );
+  assert.equal(bad.ok, false);
+  assert.match(bad.error, /optimal_complexity/);
 });
 
 test("parseAndValidateAnalysis rejects malformed JSON, out-of-range index, and bad confidence", () => {

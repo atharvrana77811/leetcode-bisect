@@ -5,7 +5,9 @@
 var LC_BISECT_ANALYZER = (() => {
   const DEFAULT_MODEL = "gemini-3.5-flash-lite";
   const DEFAULT_MAX_SNAPSHOTS = 25;
-  const DEFAULT_MAX_STATEMENT_CHARS = 3000;
+  const DEFAULT_MAX_STATEMENT_CHARS = 1500;
+  const DEFAULT_MAX_INITIAL_CODE_CHARS = 4000;
+  const MAX_OUTPUT_TOKENS = 1024;
 
   const RESPONSE_JSON_SCHEMA = {
     type: "object",
@@ -14,14 +16,54 @@ var LC_BISECT_ANALYZER = (() => {
       why_it_is_wrong: { type: "string" },
       what_to_do_instead: { type: "string" },
       confidence: { type: "number" },
+      optimal_complexity: { type: "string" },
     },
     required: [
       "first_bad_snapshot_index",
       "why_it_is_wrong",
       "what_to_do_instead",
       "confidence",
+      "optimal_complexity",
     ],
   };
+
+  // Static prefix stays byte-identical across calls (best-effort Gemini implicit
+  // caching): all task instructions + output schema live here, dynamic problem
+  // content (statement, code, diffs, failing case) is appended after.
+  const CORRECTNESS_PREFIX = [
+    "You are performing git-bisect on a programmer's edit history while solving a LeetCode problem.",
+    "Your goal is NOT merely to describe the bug in the final code, but to identify the FIRST snapshot index in the timeline that introduced the bug causing the failing verdict.",
+    "If multiple edits happened, pinpoint the earliest snapshot where the faulty logic or mistake first appeared.",
+    "A snapshot may introduce more than one distinct bug; when asked for the next error, report the next distinct bug in chronological order.",
+    "Keep explanations short, concrete, and tied to the failing case. Do not narrate your reasoning process.",
+    "",
+    "## Output Format",
+    "Return ONLY a strict JSON object matching this exact shape (no markdown, no commentary):",
+    "{",
+    '  "first_bad_snapshot_index": <integer snapshot index from the timeline, or -1 when no further distinct issue exists>,',
+    '  "why_it_is_wrong": "<concise explanation of what went wrong at that edit and how it caused the failure>",',
+    '  "what_to_do_instead": "<specific fix or reasoning change to apply instead>",',
+    '  "confidence": <number between 0.0 and 1.0>,',
+    '  "optimal_complexity": "<one short line: the known optimal time/space complexity and technique>"',
+    "}",
+  ].join("\n");
+
+  const COMPLEXITY_PREFIX = [
+    "You are performing git-bisect on a programmer's edit history to find the FIRST snapshot index that introduced a time-complexity problem.",
+    "The submission failed with Time Limit Exceeded, or was accepted but is much slower/heavier than typical solutions.",
+    "Identify the earliest edit that made the algorithm too slow (for example adding a nested loop, dropping a hash map, repeated scans, or unnecessary copying) rather than only describing the final code.",
+    "Keep explanations short, concrete, and focused on complexity. Do not narrate your reasoning process.",
+    "",
+    "## Output Format",
+    "Return ONLY a strict JSON object matching this exact shape (no markdown, no commentary):",
+    "{",
+    '  "first_bad_snapshot_index": <integer snapshot index from the timeline, or -1 when no further distinct issue exists>,',
+    '  "why_it_is_wrong": "<concise explanation of what the edit did to time/space complexity and why the input times out or runs slowly>",',
+    '  "what_to_do_instead": "<specific algorithmic fix to restore the needed complexity>",',
+    '  "confidence": <number between 0.0 and 1.0>,',
+    '  "optimal_complexity": "<one short line: the known optimal time/space complexity and technique>"',
+    "}",
+  ].join("\n");
 
   function meaningfulSnapshots(snapshots) {
     if (!Array.isArray(snapshots)) return [];
@@ -39,6 +81,19 @@ var LC_BISECT_ANALYZER = (() => {
     const headCount = Math.ceil(maxSnapshots / 2);
     const tailCount = maxSnapshots - headCount;
     return [...meaningful.slice(0, headCount), ...meaningful.slice(meaningful.length - tailCount)];
+  }
+
+  // Token reduction: snapshots are already incremental diffs. Drop unchanged
+  // context lines (keeping hunk headers + changed lines) so only the edits are sent.
+  function compressDiff(diff) {
+    if (typeof diff !== "string" || !diff.trim()) return "";
+    const kept = [];
+    for (const line of diff.split("\n")) {
+      if (line.startsWith("@@") || line.startsWith("+") || line.startsWith("-")) {
+        kept.push(line);
+      }
+    }
+    return kept.length > 0 ? kept.join("\n") : diff;
   }
 
   function findLatestFailingVerdict(session) {
@@ -64,6 +119,14 @@ var LC_BISECT_ANALYZER = (() => {
     if (verdict.snapshotIndex !== null && verdict.snapshotIndex !== undefined) {
       lines.push(`Submitted at snapshot index: ${verdict.snapshotIndex}`);
     }
+    if (verdict.runtime) lines.push(`Runtime: ${verdict.runtime}`);
+    if (Number.isFinite(verdict.runtimePercentile)) {
+      lines.push(`Runtime beats ${verdict.runtimePercentile}% of solutions`);
+    }
+    if (verdict.memory) lines.push(`Memory: ${verdict.memory}`);
+    if (Number.isFinite(verdict.memoryPercentile)) {
+      lines.push(`Memory beats ${verdict.memoryPercentile}% of solutions`);
+    }
     if (fc.input) lines.push(`Failing input:\n${fc.input}`);
     if (fc.expectedOutput) lines.push(`Expected output:\n${fc.expectedOutput}`);
     if (fc.actualOutput) lines.push(`Actual output:\n${fc.actualOutput}`);
@@ -72,13 +135,26 @@ var LC_BISECT_ANALYZER = (() => {
     return lines.join("\n\n");
   }
 
+  // Pick the complexity analyzer prompt automatically for TLE verdicts.
+  function choosePromptMode(verdict) {
+    if (
+      verdict &&
+      (verdict.verdict === "Time Limit Exceeded" || verdict.verdict === "Time Limit Exceeded ")
+    ) {
+      return "complexity";
+    }
+    return "correctness";
+  }
+
   function buildAnalysisPrompt({
     title,
     statement,
     session,
     failingVerdict,
+    mode = "correctness",
     maxSnapshots = DEFAULT_MAX_SNAPSHOTS,
     maxStatementChars = DEFAULT_MAX_STATEMENT_CHARS,
+    maxInitialCodeChars = DEFAULT_MAX_INITIAL_CODE_CHARS,
     excludeBugs = [],
   }) {
     // Entries: { index, why } (a bare integer is accepted, with no description).
@@ -103,35 +179,36 @@ var LC_BISECT_ANALYZER = (() => {
         : (Array.isArray(session?.snapshots) ? session.snapshots : []).filter(
             (s) => s && typeof s.index === "number" && s.index <= verdictCutoff
           );
-    const selectedSnapshots = selectMeaningfulSnapshots(timelineSnapshots, maxSnapshots);
-    const omittedSnapshotCount =
-      meaningfulSnapshots(timelineSnapshots).length - selectedSnapshots.length;
+    const allMeaningful = meaningfulSnapshots(timelineSnapshots);
+    const selectedSnapshots = selectMeaningfulSnapshots(allMeaningful, maxSnapshots);
+    const omittedSnapshotCount = allMeaningful.length - selectedSnapshots.length;
     const trimmedStatement = (statement || "").trim().slice(0, maxStatementChars);
+    const initialCode = (session?.initialCode || "").slice(0, maxInitialCodeChars);
 
     const timelineText =
       selectedSnapshots.length > 0
         ? selectedSnapshots
             .map(
               (s) =>
-                `### Snapshot #${s.index} (+${s.linesAdded ?? 0}/-${s.linesRemoved ?? 0})\n\`\`\`diff\n${s.diff}\n\`\`\``
+                `### Snapshot #${s.index} (+${s.linesAdded ?? 0}/-${s.linesRemoved ?? 0})\n\`\`\`diff\n${compressDiff(s.diff)}\n\`\`\``
             )
             .join("\n\n")
         : "(No edit snapshots recorded after initial code.)";
 
+    const prefix = mode === "complexity" ? COMPLEXITY_PREFIX : CORRECTNESS_PREFIX;
+
     const promptText = [
-      "You are performing git-bisect on a programmer's edit history while solving a LeetCode problem.",
-      "Your goal is NOT merely to describe the bug in the final code, but to identify the FIRST snapshot index in the timeline that introduced the bug causing the failing verdict.",
-      "If multiple edits happened, pinpoint the earliest snapshot where the faulty logic or mistake first appeared.",
+      prefix,
       "",
       `## Problem: ${title || session?.problemSlug || "Unknown"}`,
       trimmedStatement || "(Problem statement unavailable.)",
       "",
       `## Initial Code (${session?.language || "unknown"})`,
       "```",
-      session?.initialCode || "",
+      initialCode,
       "```",
       "",
-      "## Edit Timeline (Chronological Diffs)",
+      "## Edit Timeline (Chronological Diffs, changed lines only)",
       timelineText,
       ...(omittedSnapshotCount > 0
         ? [
@@ -139,7 +216,7 @@ var LC_BISECT_ANALYZER = (() => {
           ]
         : []),
       "",
-      "## Failing Submission / Run",
+      mode === "complexity" ? "## Target Submission" : "## Failing Submission / Run",
       formatFailingVerdict(failingVerdict),
       "",
       ...(excluded.length > 0
@@ -158,14 +235,6 @@ var LC_BISECT_ANALYZER = (() => {
             "",
           ]
         : []),
-      "## Output Format",
-      "Return strict JSON matching this exact shape:",
-      "{",
-      '  "first_bad_snapshot_index": <integer snapshot index from the timeline above>,',
-      '  "why_it_is_wrong": "<concise explanation of what went wrong at that edit and how it caused the failure>",',
-      '  "what_to_do_instead": "<specific fix or reasoning change to apply instead>",',
-      '  "confidence": <number between 0.0 and 1.0>',
-      "}",
     ].join("\n");
 
     return {
@@ -185,6 +254,7 @@ var LC_BISECT_ANALYZER = (() => {
         responseMimeType: "application/json",
         responseJsonSchema: RESPONSE_JSON_SCHEMA,
         temperature: 0.2,
+        maxOutputTokens: MAX_OUTPUT_TOKENS,
       },
     };
   }
@@ -251,6 +321,14 @@ var LC_BISECT_ANALYZER = (() => {
       };
     }
 
+    let optimalComplexity = "";
+    if (parsed.optimal_complexity !== undefined && parsed.optimal_complexity !== null) {
+      if (typeof parsed.optimal_complexity !== "string") {
+        return { ok: false, error: "optimal_complexity must be a string." };
+      }
+      optimalComplexity = parsed.optimal_complexity.trim();
+    }
+
     return {
       ok: true,
       result: {
@@ -258,6 +336,7 @@ var LC_BISECT_ANALYZER = (() => {
         why_it_is_wrong: parsed.why_it_is_wrong.trim(),
         what_to_do_instead: parsed.what_to_do_instead.trim(),
         confidence: conf,
+        optimal_complexity: optimalComplexity,
       },
     };
   }
@@ -265,10 +344,18 @@ var LC_BISECT_ANALYZER = (() => {
   const api = {
     DEFAULT_MODEL,
     DEFAULT_MAX_SNAPSHOTS,
+    DEFAULT_MAX_STATEMENT_CHARS,
+    DEFAULT_MAX_INITIAL_CODE_CHARS,
+    MAX_OUTPUT_TOKENS,
     RESPONSE_JSON_SCHEMA,
+    CORRECTNESS_PREFIX,
+    COMPLEXITY_PREFIX,
     meaningfulSnapshots,
     selectMeaningfulSnapshots,
+    compressDiff,
     findLatestFailingVerdict,
+    formatFailingVerdict,
+    choosePromptMode,
     buildAnalysisPrompt,
     buildGeminiRequestBody,
     parseAndValidateAnalysis,

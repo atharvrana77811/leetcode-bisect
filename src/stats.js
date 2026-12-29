@@ -38,12 +38,101 @@ var LC_BISECT_STATS = (() => {
     ],
   ];
 
+  const SHORT_MISTAKE_LABELS = {
+    "off-by-one / bounds": "off-by-one",
+    "wrong condition": "wrong-condition",
+    "wrong variable / name": "wrong-variable",
+    "edge case / null": "edge-case",
+    "syntax / compile error": "syntax",
+    "other logic": "logic",
+  };
+
+  const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
   function classifyMistake(whyText, whatText = "") {
     const text = `${whyText || ""} ${whatText || ""}`.toLowerCase();
     for (const [category, keywords] of CATEGORY_KEYWORDS) {
       if (keywords.some((k) => text.includes(k))) return category;
     }
     return "other logic";
+  }
+
+  function ordinal(n) {
+    const rem100 = n % 100;
+    if (rem100 >= 11 && rem100 <= 13) return `${n}th`;
+    switch (n % 10) {
+      case 1:
+        return `${n}st`;
+      case 2:
+        return `${n}nd`;
+      case 3:
+        return `${n}rd`;
+      default:
+        return `${n}th`;
+    }
+  }
+
+  // Inline coaching for the cat panel: "This is your 4th off-by-one this week."
+  // analyses is the list already stored (before saving currentAnalysis).
+  function mistakeCoaching(analyses, currentAnalysis, now = Date.now()) {
+    if (!currentAnalysis) return null;
+    const category = classifyMistake(currentAnalysis.why || "", currentAnalysis.what || "");
+    const list = Array.isArray(analyses) ? analyses : [];
+    let count = 1;
+    for (const entry of list) {
+      if (!entry || !Number.isInteger(entry.firstBadSnapshotIndex) || entry.firstBadSnapshotIndex < 0) {
+        continue;
+      }
+      if (!Number.isFinite(entry.timestamp)) continue;
+      const age = now - entry.timestamp;
+      if (age < 0 || age > WEEK_MS) continue;
+      if (classifyMistake(entry.why || "", entry.what || "") !== category) continue;
+      count += 1;
+    }
+    if (count < 2) return null;
+    const label = SHORT_MISTAKE_LABELS[category] || category;
+    return {
+      category,
+      count,
+      message: `This is your ${ordinal(count)} ${label} this week.`,
+    };
+  }
+
+  // Pure heuristic after an Accepted submission: show runtime/memory percentiles
+  // and flag bottom-30% runs, with no extra API call.
+  function acceptedPerformanceFeedback(verdict) {
+    if (!verdict || verdict.verdict !== "Accepted") return null;
+    const rp = Number.isFinite(verdict.runtimePercentile) ? verdict.runtimePercentile : null;
+    const mp = Number.isFinite(verdict.memoryPercentile) ? verdict.memoryPercentile : null;
+    if (rp === null && mp === null) return null;
+
+    const parts = [];
+    if (rp !== null) {
+      parts.push(
+        `runtime beats ${rp}% of accepted solutions${verdict.runtime ? ` (${verdict.runtime})` : ""}`
+      );
+    }
+    if (mp !== null) {
+      parts.push(`memory beats ${mp}%${verdict.memory ? ` (${verdict.memory})` : ""}`);
+    }
+    const slow = rp !== null && rp <= 30;
+    const heavy = mp !== null && mp <= 30;
+    let hint = null;
+    if (slow) {
+      hint =
+        "Runtime is in the bottom 30% — look for a nested loop or repeated scan that a hash map, sorting, or two pointers could avoid.";
+    } else if (heavy) {
+      hint =
+        "Memory is in the bottom 30% — check for arrays/maps you can reuse or avoid copying the input.";
+    }
+    return {
+      runtimePercentile: rp,
+      memoryPercentile: mp,
+      slow,
+      heavy,
+      summary: parts.join("; "),
+      hint,
+    };
   }
 
   function flattenSessions(data) {
@@ -176,7 +265,10 @@ var LC_BISECT_STATS = (() => {
 
   const api = {
     MISTAKE_CATEGORIES,
+    SHORT_MISTAKE_LABELS,
     classifyMistake,
+    mistakeCoaching,
+    acceptedPerformanceFeedback,
     flattenSessions,
     computeStats,
   };

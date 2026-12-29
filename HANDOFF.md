@@ -1,9 +1,19 @@
 # LeetCode Bisect — Handoff State
 
-## Current Status (M7 README commit)
+## Current Status (M8 roadmap pass)
+
+- **Roadmap changes implemented on top of M7:**
+  - **P0:** cat is now sleeping/greyed-out/disabled when no failing verdict exists (or a flagged slow-Accepted verdict); never a dead click.
+  - **P1:** inline 3-step BYOK walkthrough in the cat panel with auto-test-on-paste + green check; Accepted-but-slow runtime/memory percentile feedback (bottom-30% hint, no extra API call); complexity bisect mode/prompt for TLE + Accepted-but-slow; prompt static prefix first for Gemini implicit caching; structured JSON schema adds `optimal_complexity` + `maxOutputTokens: 1024`.
+  - **P2:** inline mistake-pattern coaching ("This is your 4th off-by-one this week"); token trim (1,500-char statement, compressed diffs, 4,000-char initial code); cat states sleeping/key/slow; optimal-complexity line in answers.
+  - **P3/runtime:** shareable anonymized session export + `samples/` (4 synthetic labeled sessions) + `docs/CHROME_WEB_STORE_LISTING.md` copy/checklist; XHR hook alongside fetch in `page-bridge.js`; batching local writes + `chrome.storage.session` active-session cache; programmatic injection on `/problems/*` only (manifest no longer declares static `content_scripts`).
+- **Tests:** `node --test tests/*.test.js` -> 55/55 passing. Harness smoke: `node scripts/eval.js --sessions samples/sessions.json --labels samples/labels.json --dry-run` -> 4 rows, 0 excluded/missing.
+- **Still user-only / not done:** run the ≥10/20 accuracy gate with 20 real labeled sessions and put the real number in README; live LeetCode re-verification of new cat states / percentiles / complexity bisect / XHR capture / programmatic injection; Web Store registration/submission. Synthetic samples do NOT count toward the gate.
+
+## Previous Status (M7 README commit)
 - **Repo:** `C:\Users\athar\.gemini\antigravity\scratch\leetcode-bisect` — GitHub: `https://github.com/atharvrana77811/leetcode-bisect` (remote `origin`, branch `main`)
 - **Stack:** Plain JavaScript (Chrome Manifest V3), zero frameworks, zero bundler, zero backend, `node:test` for unit tests.
-- **Automated tests:** `node --test tests/*.test.js` -> 36/36 passing (`diff`, `session`, `storage`, `verdict`, `analyzer`, `eval`).
+- **Automated tests:** `node --test tests/*.test.js` -> 55/55 passing (`diff`, `session`, `storage`, `verdict`, `analyzer`, `stats`, `eval`).
 - **Milestones:**
   - **M0 (Skeleton):** Passed.
   - **M1 (Monaco editor read):** Passed on 3 problems.

@@ -5,8 +5,9 @@
 var LC_BISECT_SESSION = (() => {
   const DEFAULT_DEBOUNCE_MS = 2000;
   const DEFAULT_MAX_SNAPSHOTS = 200;
-  // Matches analyzer prompt trim; keeps stored statement within per-problem byte cap.
-  const MAX_STORED_STATEMENT_CHARS = 3000;
+  // Token/cost trim: statement is capped tighter than the old 3000-char limit.
+  // Keeps stored statement within per-problem byte cap.
+  const MAX_STORED_STATEMENT_CHARS = 1500;
 
   function normalizeTitle(value) {
     if (typeof value !== "string") return null;
@@ -261,12 +262,39 @@ var LC_BISECT_SESSION = (() => {
     return JSON.stringify(data, null, 2);
   }
 
+  // Shareable copy: strips the copyrighted problem statement (and other
+  // non-essential identifying text) while keeping the snapshot/verdict shape
+  // the eval harness reads. API keys never live in sessions.
+  function anonymizeSession(session) {
+    if (!session || typeof session !== "object") return session;
+    return {
+      ...session,
+      problemStatement: null,
+      anonymized: true,
+    };
+  }
+
+  function anonymizeSessionsForSharing(data) {
+    if (Array.isArray(data)) return data.map(anonymizeSession);
+    if (data && typeof data === "object") {
+      if (typeof data.id === "string") return anonymizeSession(data);
+      const out = {};
+      for (const [key, value] of Object.entries(data)) {
+        out[key] = Array.isArray(value) ? value.map(anonymizeSession) : anonymizeSession(value);
+      }
+      return out;
+    }
+    return data;
+  }
+
   const api = {
     DEFAULT_DEBOUNCE_MS,
     DEFAULT_MAX_SNAPSHOTS,
     MAX_STORED_STATEMENT_CHARS,
     createSessionRecorder,
     exportSessionJson,
+    anonymizeSession,
+    anonymizeSessionsForSharing,
   };
 
   if (typeof module !== "undefined" && module.exports) {

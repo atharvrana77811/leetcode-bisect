@@ -4,6 +4,8 @@ const diffLib = require("../src/diff.js");
 const {
   createSessionRecorder,
   exportSessionJson,
+  anonymizeSession,
+  anonymizeSessionsForSharing,
   MAX_STORED_STATEMENT_CHARS,
 } = require("../src/session.js");
 
@@ -219,6 +221,29 @@ test("setProblemContext fills fields independently and truncates stored statemen
   const parsed = JSON.parse(exportSessionJson(rec2.getSession()));
   assert.equal(parsed.problemTitle, null);
   assert.equal(parsed.problemStatement, null);
+});
+
+test("anonymize removes the problem statement while keeping eval-relevant fields", () => {
+  const session = {
+    id: "s1",
+    problemSlug: "two-sum",
+    problemTitle: "1. Two Sum",
+    problemStatement: "copyrighted statement",
+    snapshots: [{ index: 0, diff: "+a" }],
+    verdicts: [{ verdict: "Wrong Answer" }],
+  };
+  const anon = anonymizeSession(session);
+  assert.equal(anon.problemStatement, null);
+  assert.equal(anon.anonymized, true);
+  assert.equal(anon.id, "s1");
+  assert.equal(anon.snapshots.length, 1);
+  assert.equal(session.problemStatement, "copyrighted statement", "input not mutated");
+
+  const grouped = anonymizeSessionsForSharing({ "two-sum": [session] });
+  assert.equal(grouped["two-sum"][0].problemStatement, null);
+  assert.equal(anonymizeSessionsForSharing([session])[0].problemStatement, null);
+  assert.equal(anonymizeSessionsForSharing(session).problemStatement, null);
+  assert.equal(MAX_STORED_STATEMENT_CHARS, 1500);
 });
 
 test("recordVerdict flushes pending edits, attaches snapshotIndex, and ends only on Accepted submit", () => {

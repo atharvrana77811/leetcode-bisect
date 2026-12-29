@@ -4,6 +4,7 @@
  */
 var LC_BISECT_STORAGE = (() => {
   const KEY_PREFIX = "lc_bisect_problem:";
+  const ACTIVE_CACHE_PREFIX = "lc_bisect_active:";
   const ANALYSES_KEY = "lc_bisect_analyses";
   const DEFAULT_MAX_BYTES_PER_PROBLEM = 200 * 1024;
   const DEFAULT_MAX_SESSIONS_PER_PROBLEM = 25;
@@ -20,6 +21,48 @@ var LC_BISECT_STORAGE = (() => {
       return chrome.storage.local;
     }
     throw new Error("chrome.storage.local is not available");
+  }
+
+  // Temporary per-problem snapshot cache: chrome.storage.session is memory-backed,
+  // faster than local, and auto-clears when the browser session ends.
+  function sessionCacheArea(options = {}) {
+    if (options.cacheArea) return options.cacheArea;
+    if (typeof chrome !== "undefined" && chrome.storage?.session) {
+      return chrome.storage.session;
+    }
+    return null;
+  }
+
+  async function cacheActiveSession(session, options = {}) {
+    const area = sessionCacheArea(options);
+    if (!area || !session || !session.problemSlug) return false;
+    const key = `${ACTIVE_CACHE_PREFIX}${session.problemSlug}`;
+    await area.set({ [key]: session });
+    return true;
+  }
+
+  async function getCachedSession(problemSlug, options = {}) {
+    const area = sessionCacheArea(options);
+    if (!area || !problemSlug) return null;
+    const key = `${ACTIVE_CACHE_PREFIX}${problemSlug}`;
+    const result = await area.get(key);
+    const cached = result?.[key];
+    return cached && typeof cached === "object" ? cached : null;
+  }
+
+  async function clearCachedSession(problemSlug, options = {}) {
+    const area = sessionCacheArea(options);
+    if (!area || !problemSlug || typeof area.remove !== "function") return false;
+    const key = `${ACTIVE_CACHE_PREFIX}${problemSlug}`;
+    await area.remove(key);
+    return true;
+  }
+
+  // One chrome.storage write for a map of keys (avoids per-key write overhead in loops).
+  async function writeBatch(entries, options = {}) {
+    const storageArea = options.storageArea || defaultStorageArea();
+    if (!entries || typeof entries !== "object") return;
+    await storageArea.set(entries);
   }
 
   function estimateBytes(value) {
@@ -162,6 +205,7 @@ var LC_BISECT_STORAGE = (() => {
 
   const api = {
     KEY_PREFIX,
+    ACTIVE_CACHE_PREFIX,
     ANALYSES_KEY,
     DEFAULT_MAX_ANALYSES,
     DEFAULT_MAX_BYTES_PER_PROBLEM,
@@ -175,6 +219,10 @@ var LC_BISECT_STORAGE = (() => {
     getStorageStats,
     getAnalyses,
     appendAnalysis,
+    cacheActiveSession,
+    getCachedSession,
+    clearCachedSession,
+    writeBatch,
   };
 
   if (typeof module !== "undefined" && module.exports) {

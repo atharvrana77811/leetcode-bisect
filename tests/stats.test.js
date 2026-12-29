@@ -1,6 +1,12 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { computeStats, classifyMistake, MISTAKE_CATEGORIES } = require("../src/stats.js");
+const {
+  computeStats,
+  classifyMistake,
+  mistakeCoaching,
+  acceptedPerformanceFeedback,
+  MISTAKE_CATEGORIES,
+} = require("../src/stats.js");
 
 function session(overrides = {}) {
   return {
@@ -105,6 +111,59 @@ test("computeStats aggregates sessions, verdicts, solved rate, histogram, and mo
   assert.equal(stats.analyses.byMistake["off-by-one / bounds"], 1);
   assert.deepEqual(stats.analyses.topMistakes, [{ category: "off-by-one / bounds", count: 1 }]);
   assert.equal(stats.analyses.avgConfidence, 0.9);
+});
+
+test("acceptedPerformanceFeedback flags bottom-30% runtime or memory and ignores non-Accepted", () => {
+  const slow = acceptedPerformanceFeedback({
+    verdict: "Accepted",
+    runtime: "544 ms",
+    runtimePercentile: 12,
+    memory: "43 MB",
+    memoryPercentile: 80,
+  });
+  assert.equal(slow.slow, true);
+  assert.equal(slow.heavy, false);
+  assert.match(slow.summary, /runtime beats 12%/);
+  assert.match(slow.hint, /bottom 30%/);
+
+  const fine = acceptedPerformanceFeedback({
+    verdict: "Accepted",
+    runtimePercentile: 75,
+    memoryPercentile: 60,
+  });
+  assert.equal(fine.slow, false);
+  assert.equal(fine.heavy, false);
+  assert.equal(fine.hint, null);
+
+  assert.equal(acceptedPerformanceFeedback({ verdict: "Wrong Answer" }), null);
+  assert.equal(acceptedPerformanceFeedback({ verdict: "Accepted" }), null);
+});
+
+test("mistakeCoaching counts same-category analyses in the last 7 days and ordinals them", () => {
+  const now = 1767000000000;
+  const week = 7 * 24 * 60 * 60 * 1000;
+  const analyses = [
+    { firstBadSnapshotIndex: 0, why: "off-by-one loop bound", what: "use i+1", timestamp: now - week + 1000 },
+    { firstBadSnapshotIndex: 1, why: "off by one again", what: "fix", timestamp: now - 1000 },
+    { firstBadSnapshotIndex: 2, why: "wrong condition", what: "fix", timestamp: now - 2000 },
+    { firstBadSnapshotIndex: 2, why: "old off-by-one", what: "fix", timestamp: now - week - 1 },
+    { firstBadSnapshotIndex: -1, why: "off-by-one sentinel", what: "", timestamp: now - 100 },
+  ];
+  const current = {
+    firstBadSnapshotIndex: 3,
+    why: "off-by-one at the end",
+    what: "use <= n",
+    timestamp: now,
+  };
+  const coaching = mistakeCoaching(analyses, current, now);
+  assert.equal(coaching.category, "off-by-one / bounds");
+  assert.equal(coaching.count, 3);
+  assert.equal(coaching.message, "This is your 3rd off-by-one this week.");
+
+  assert.equal(
+    mistakeCoaching([], { why: "other logic entirely", what: "", timestamp: now }, now),
+    null
+  );
 });
 
 test("computeStats handles empty input", () => {

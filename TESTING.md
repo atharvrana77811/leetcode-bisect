@@ -65,6 +65,8 @@
 
 Harness: `src/eval.js` (scoring/eligibility) + `scripts/eval.js` (CLI) + `tests/eval.test.js`. Export comes from the options page (**Export all sessions (JSON)**).
 
+**Quick harness smoke test (synthetic fixtures, not gate data):** `node scripts/eval.js --sessions samples/sessions.json --labels samples/labels.json --dry-run` — should report 4 rows, 4 dry-run, 0 excluded/missing. The 4 sample sessions + labels also exercise the live path once `GEMINI_API_KEY` is set. **Export shareable session** in Options strips the problem statement for sharing; do not use that copy for the gate (it is anonymized, so `getEligibility` flags `missing-problem-statement`).
+
 - [ ] **TLE check (last M3 item):** Submit `while (true) {}` at the top of a function and confirm `[leetcode-bisect] verdict captured` logs `verdict: "Time Limit Exceeded"`. If extra TLE fields appear in `raw verdict payload` logs, paste them for verification before relying on TLE sessions in the labeled set.
 - [ ] Run `node --test` in the repo root and confirm all tests in `tests/` pass (including `eval.test.js`).
 - [ ] **Collect 20 real failing sessions** with the current build: solve/submit failing attempts normally on LeetCode (Wrong Answer / Runtime Error / Compile Error / TLE) so each exported session has ≥1 snapshot, a failing verdict, and non-null `problemTitle`/`problemStatement`. Sessions recorded before M5 Commit 1 lack stored context and will be reported `excluded` (`missing-problem-statement`) — do not count them toward the 20. Sessions with no failing verdict or no meaningful snapshot are likewise excluded and reported.

@@ -21,6 +21,12 @@ var LC_BISECT_VERDICT = (() => {
     return "";
   }
 
+  function finitePercentile(value) {
+    if (value === null || value === undefined || value === "") return null;
+    const num = typeof value === "number" ? value : Number(value);
+    return Number.isFinite(num) ? num : null;
+  }
+
   function resolveVerdictName(payload) {
     if (typeof payload.status_msg === "string" && payload.status_msg.trim().length > 0) {
       return payload.status_msg.trim();
@@ -106,6 +112,9 @@ var LC_BISECT_VERDICT = (() => {
       totalCorrect,
       totalTestcases,
       runtime: payload.status_runtime ?? null,
+      runtimePercentile: finitePercentile(payload.runtime_percentile),
+      memory: payload.status_memory ?? null,
+      memoryPercentile: finitePercentile(payload.memory_percentile),
       snapshotIndex: context.snapshotIndex ?? null,
       failingCase: isAccepted ? null : extractFailingCase(payload),
     };

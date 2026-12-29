@@ -23,7 +23,7 @@
   <p class="note" style="margin-top: 0;">
     <strong>Setup (2 minutes):</strong>
     1) Open Google AI Studio → API keys → create a free key.
-    2) Paste it below → Save → Test key.
+    2) Paste it below → Save → Test key (or paste it directly into the cat panel on LeetCode for an instant auto-test).
     3) Go to LeetCode, solve a problem. After a failed Run/Submit, click the cat near Submit.
   </p>
 
@@ -47,9 +47,12 @@
   <h2>Session Data</h2>
   <div class="actions">
     <button id="exportBtn" type="button">Export all sessions (JSON)</button>
+    <button id="shareExportBtn" type="button">Export shareable session</button>
     <button id="eraseBtn" type="button">Erase all my data</button>
   </div>
   <p class="note">
+    <strong>Export shareable session</strong> downloads your latest session with the problem statement removed
+    (anonymized) so you can share a reproducible sample. Your API key is never included in exports.
     On a shared/school computer: use <strong>Erase all my data</strong> when you finish — it deletes all recorded
     sessions and your saved API key from this browser.
   </p>
@@ -69,6 +72,7 @@
 
   <script src="storage.js"></script>
   <script src="stats.js"></script>
+  <script src="session.js"></script>
   <script src="options.js"></script>
 </body>
 </html>

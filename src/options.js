@@ -11,6 +11,7 @@ const saveBtn = document.getElementById("saveBtn");
 const testBtn = document.getElementById("testBtn");
 const clearBtn = document.getElementById("clearBtn");
 const exportBtn = document.getElementById("exportBtn");
+const shareExportBtn = document.getElementById("shareExportBtn");
 const eraseBtn = document.getElementById("eraseBtn");
 const refreshStatsBtn = document.getElementById("refreshStatsBtn");
 const analyticsEl = document.getElementById("analytics");
@@ -306,6 +307,49 @@ exportBtn.addEventListener("click", async () => {
     showStatus(`Exported ${count} session(s).`);
   } catch (err) {
     showStatus(`Export failed: ${err.message}`);
+  }
+});
+
+shareExportBtn.addEventListener("click", async () => {
+  try {
+    if (typeof LC_BISECT_STORAGE === "undefined" || typeof LC_BISECT_SESSION === "undefined") {
+      showStatus("Export failed: storage or session module not loaded.");
+      return;
+    }
+    const all = await LC_BISECT_STORAGE.getAllProblemSessions();
+    const sessions = [];
+    for (const value of Object.values(all || {})) {
+      if (Array.isArray(value)) {
+        for (const s of value) if (s && typeof s === "object") sessions.push(s);
+      }
+    }
+    if (sessions.length === 0) {
+      showStatus("No sessions to share yet. Solve a problem on LeetCode first.");
+      return;
+    }
+    const latest = sessions.reduce((best, candidate) => {
+      const bestTime = best.endedAt ?? best.startedAt ?? 0;
+      const candidateTime = candidate.endedAt ?? candidate.startedAt ?? 0;
+      return candidateTime >= bestTime ? candidate : best;
+    });
+    const shareable = {
+      ...LC_BISECT_SESSION.anonymizeSession(latest),
+      sharedAt: new Date().toISOString(),
+    };
+    const blob = new Blob([JSON.stringify(shareable, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `leetcode-bisect-shareable-${shareable.problemSlug || "session"}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    showStatus(
+      `Exported shareable copy of ${shareable.problemSlug || "latest session"} (problem statement removed).`
+    );
+  } catch (err) {
+    showStatus(`Shareable export failed: ${err.message}`);
   }
 });
 
