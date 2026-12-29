@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" role="img" aria-label="LeetCode Bisect — Find the exact edit that broke your solution">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="55%" stop-color="#1e293b"/>
+      <stop offset="100%" stop-color="#312e81"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fde68a"/>
+      <stop offset="100%" stop-color="#f7c948"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#000000" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+
+  <rect width="1200" height="320" rx="28" fill="url(#bg)"/>
+
+  <!-- subtle grid / code lines -->
+  <g opacity="0.08" stroke="#ffffff" stroke-width="2">
+    <path d="M0 80 H1200 M0 160 H1200 M0 240 H1200"/>
+  </g>
+
+  <!-- cat badge -->
+  <g transform="translate(78 64)" filter="url(#shadow)">
+    <rect width="192" height="192" rx="42" fill="url(#gold)"/>
+    <g transform="translate(12 12) scale(2.625)">
+      <polygon points="13,36 17,15 30,30" fill="#14181d"/>
+      <polygon points="51,36 47,15 34,30" fill="#14181d"/>
+      <ellipse cx="32" cy="45" rx="21" ry="17" fill="#14181d"/>
+      <path d="M27 30 l2.5 3 2.5-3 2.5 3 2.5-3" fill="none" stroke="#14181d" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M9 47 L21 45 M10 52 L21 50 M55 47 L43 45 M54 52 L43 50" stroke="#14181d" stroke-width="1.3" stroke-linecap="round"/>
+      <circle cx="23" cy="43" r="6.5" fill="#9be15d"/>
+      <circle cx="41" cy="43" r="6.5" fill="#9be15d"/>
+      <circle cx="24" cy="44" r="3.6" fill="#101418"/>
+      <circle cx="42" cy="44" r="3.6" fill="#101418"/>
+      <circle cx="26" cy="41.5" r="1.1" fill="#ffffff"/>
+      <circle cx="44" cy="41.5" r="1.1" fill="#ffffff"/>
+      <path d="M29.5 48.5 h5 l-2.5 3 Z" fill="#3d4a59"/>
+      <path d="M28 52 q2 2 4 0 q2 2 4 0" fill="none" stroke="#8896a3" stroke-width="1.8" stroke-linecap="round"/>
+      <path d="M6 58 H58" stroke="#14181d" stroke-width="1.6"/>
+      <ellipse cx="19" cy="58" rx="6" ry="4.2" fill="#14181d"/>
+      <ellipse cx="45" cy="58" rx="6" ry="4.2" fill="#14181d"/>
+      <path d="M16.5 55.5 v3 M21 55.5 v3 M42.5 55.5 v3 M47 55.5 v3" stroke="#f7c948" stroke-width="1.2" stroke-linecap="round"/>
+    </g>
+  </g>
+
+  <!-- title + tagline -->
+  <text x="318" y="142" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="84" font-weight="800" letter-spacing="-2">
+    <tspan fill="#ffffff">LeetCode </tspan><tspan fill="#f7c948">Bisect</tspan>
+  </text>
+  <text x="322" y="198" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="28" font-weight="500" fill="#cbd5e1">
+    Find the exact edit that broke your solution.
+  </text>
+  <text x="322" y="244" font-family="ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', Menlo, monospace" font-size="20" fill="#93c5fd">
+    Monaco snapshots  →  verdict capture  →  Gemini analysis
+  </text>
+</svg>
