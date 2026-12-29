@@ -60,7 +60,7 @@ Key safety:
 
 ## Troubleshooting
 
-- **Cat not visible:** refresh the extension on `chrome://extensions`, then reload the LeetCode tab. The cat only appears on `leetcode.com/problems/*` pages (injected on demand, not on every page).
+- **Cat not visible:** refresh the extension on `chrome://extensions`, then reload the LeetCode tab. The cat only appears on `leetcode.com/problems/*` pages.
 - **Cat is greyed out / sleeping:** there is no failing Run or Submit verdict for this problem yet. The cat is intentionally not clickable until you run or submit a failing attempt (or get an Accepted verdict flagged as bottom-30% slow).
 - **"Add your free Gemini key" / key icon:** paste a key into the panel's inline 3-step setup (it auto-tests on paste) or open Options, Save, Test Key.
 - **Slow answers:** switch the model to `gemini-3.5-flash-lite` in Options (the default), or click the one-click switch button that appears in the panel after 8s. The heavier model took 10–54s per answer in live testing.
@@ -72,7 +72,7 @@ Plain JavaScript only — no frameworks, no bundler, no backend. MV3 with two wo
 
 | File | Role |
 | --- | --- |
-| `manifest.json` | MV3 config, permissions (programmatic injection via `scripting`) |
+| `manifest.json` | MV3 config, permissions, static content-script worlds (+ background `scripting` injection for SPA routes) |
 | `src/page-bridge.js` | MAIN world: Monaco reads, SPA routing, verdict fetch + XHR capture |
 | `src/selectors.js` | Centralized LeetCode selectors/endpoints (single fix point when LeetCode changes) |
 | `src/diff.js` | Line diffs between snapshots |
