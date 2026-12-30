@@ -63,7 +63,7 @@
     happy: "Click to see the answer",
     sad: "Something went wrong — click to try again",
     sleeping: "Run a failing attempt first",
-    key: "Add your free Gemini key",
+    key: "Add your Gemini key in Extension Options",
     slow: "Still waiting — use the button in the panel to switch to the lite model",
   };
 
@@ -695,18 +695,18 @@
     }
   }
 
-  // ---------- Inline BYOK walkthrough ----------
+  // ---------- Key setup walkthrough ----------
 
   function openByokPanel() {
     setMascotState("key", {
       disabled: false,
-      title: "Add your free Gemini key to wake the cat",
+      title: "Add your Gemini key in Extension Options",
     });
     renderPanel((panel) => {
       const intro = document.createElement("p");
       intro.style.margin = "0 0 8px";
       intro.textContent =
-        "The cat needs a free Gemini API key. It is stored only in this browser and never shared.";
+        "The cat needs a free Gemini API key. Enter it on the extension Options page, not on LeetCode - it is stored only in this browser and never shared.";
       panel.appendChild(intro);
 
       const ol = document.createElement("ol");
@@ -716,7 +716,7 @@
       step1.append("Open Google AI Studio and create a free API key. ");
       const studioBtn = document.createElement("button");
       studioBtn.type = "button";
-      studioBtn.textContent = "Open AI Studio ↗";
+      studioBtn.textContent = "Open AI Studio";
       studioBtn.addEventListener("click", () => {
         sendExtensionMessage({ type: "OPEN_AI_STUDIO" }).catch((err) =>
           console.warn("[leetcode-bisect] open AI Studio failed", err?.message || err)
@@ -730,73 +730,18 @@
       ol.appendChild(step2);
 
       const step3 = document.createElement("li");
-      step3.textContent = "Paste it here — it is tested automatically:";
-      const input = document.createElement("input");
-      input.type = "password";
-      input.placeholder = "Paste Gemini API key";
-      input.autocomplete = "off";
-      input.style.cssText =
-        "display:block;width:100%;box-sizing:border-box;margin-top:6px;padding:6px 8px;background:#111;color:#f0f0f0;border:1px solid #666;border-radius:4px;";
-      const status = document.createElement("p");
-      status.style.cssText = "margin:6px 0 0;font-size:12px;min-height:16px;";
-      const setStatus = (text, tone) => {
-        status.textContent = text;
-        status.style.color = tone === "ok" ? "#4ade80" : tone === "err" ? "#fca5a5" : "#fcd34d";
-      };
-      let busy = false;
-      const testAndSave = async () => {
-        if (busy) return;
-        const key = input.value.trim();
-        if (!key) {
-          setStatus("Paste your key first.", "err");
-          return;
-        }
-        busy = true;
-        setStatus("Testing key with Gemini...", "wait");
-        let resp;
-        try {
-          resp = await sendExtensionMessage({ type: "SETUP_API_KEY", apiKey: key });
-        } catch (err) {
-          resp = { ok: false, error: err?.message || String(err) };
-        }
-        busy = false;
-        if (!resp?.ok) {
-          setStatus(resp?.error || "Key test failed. Check the key and try again.", "err");
-          return;
-        }
-        setStatus(
-          `✓ Key works and was saved (model: ${resp.model}). You're ready — close this panel and click the cat after a failing attempt.`,
-          "ok"
-        );
-        input.disabled = true;
-        testBtn.disabled = true;
-        refreshMascotState();
-      };
-
-      input.addEventListener("paste", () => {
-        setTimeout(testAndSave, 0);
-      });
-      input.addEventListener("keydown", (event) => {
-        if (event.key === "Enter") {
-          event.preventDefault();
-          testAndSave();
-        }
-      });
-      const testBtn = document.createElement("button");
-      testBtn.type = "button";
-      testBtn.textContent = "Test & save key";
-      testBtn.style.marginTop = "6px";
-      testBtn.addEventListener("click", testAndSave);
+      step3.append(
+        "Open Extension Options, paste the key there, then click Save and Test Key. "
+      );
       const optsBtn = document.createElement("button");
       optsBtn.type = "button";
-      optsBtn.textContent = "Open full Options";
-      optsBtn.style.cssText = "margin:6px 0 0 6px;";
+      optsBtn.textContent = "Open Options";
       optsBtn.addEventListener("click", () => {
         sendExtensionMessage({ type: "OPEN_OPTIONS" }).catch((err) =>
           console.warn("[leetcode-bisect] open options failed", err?.message || err)
         );
       });
-      step3.append(input, status, testBtn, optsBtn);
+      step3.appendChild(optsBtn);
       ol.appendChild(step3);
 
       panel.appendChild(ol);
@@ -1014,7 +959,7 @@
         if (response?.errorCode === "MISSING_API_KEY") {
           const setupBtn = document.createElement("button");
           setupBtn.type = "button";
-          setupBtn.textContent = "Add key here";
+          setupBtn.textContent = "Set up key";
           setupBtn.onclick = () => openByokPanel();
           panel.appendChild(setupBtn);
 

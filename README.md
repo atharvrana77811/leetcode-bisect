@@ -98,7 +98,7 @@ Detailed walkthroughs: [Installation](#installation) · [Gemini API key setup](#
 - **Automatic verdict capture** — observes Run and Submit responses, including failing input, expected output, actual output, error details, and Accepted runtime/memory percentiles.
 - **First-bad-edit analysis** — sends a token-trimmed timeline to Gemini with a strict JSON response schema.
 - **Sequential bug walkthrough** — click **Next error →** to see distinct bugs in chronological order, ending with a clean "No further distinct error" state.
-- **Inline API key setup** — after a failing attempt, click the key icon on the cat, paste your key, and it is tested automatically before being saved.
+- **Guided API key setup** - if no key is saved, the cat icon opens a short walkthrough linking to Google AI Studio and the extension Options page, where the key is saved and tested.
 - **One-time key storage** — your key is saved locally and persists across reloads, tabs, browser restarts, and extension updates.
 - **Accepted but slow?** — shows runtime and memory percentile feedback after an Accepted submission and flags bottom-30% results with a heuristic hint.
 - **Complexity analysis** — Time Limit Exceeded verdicts use the complexity prompt automatically; slow Accepted results offer a **Which edit made it slower?** button.
@@ -200,13 +200,9 @@ LeetCode Bisect uses **Bring Your Own Key (BYOK)**. There is no server and no sh
 4. Copy the key. Keys usually start with `AIza...` or `AQ...`.
 5. Keep the key private. The free tier is sufficient for normal use.
 
-### Step 2 — Add the key to the extension
+### Step 2 - Add the key to the extension
 
-Choose one of the two methods below.
-
-#### Option A — Options page (recommended for first-time setup)
-
-This method works immediately, before you have attempted any problem.
+The key is entered **only on the extension Options page**, never inside the LeetCode page.
 
 1. Open the extensions page (`chrome://extensions` or `brave://extensions`).
 2. Find **LeetCode Bisect**, click **Details**, then click **Extension options**.
@@ -218,20 +214,8 @@ This method works immediately, before you have attempted any problem.
 > [!NOTE]
 > **Save** stores the key and model. **Test Key** checks the key (or the key currently typed in the field) against Gemini. If the selected model is busy, the test retries and falls back to the other preset model automatically.
 
-#### Option B — Inline setup from the cat panel
-
-Use this after you have at least one failing Run/Submit verdict.
-
-1. Run or submit a failing attempt on a LeetCode problem.
-2. With no saved key, the cat shows a **key icon**. Click it.
-3. The panel walks you through three steps:
-   - Open Google AI Studio and create a key.
-   - Copy the key.
-   - Paste it into the panel.
-4. Pasting the key **automatically tests it with Gemini**.
-5. A confirmation appears when the key works and has been saved.
-
-The key is **not saved if the test fails**. Close the panel and click the cat again to run the analysis.
+> [!TIP]
+> If you click the cat before saving a key, the cat panel shows a short walkthrough with buttons to open **Google AI Studio** and **Extension Options**.
 
 > [!TIP]
 > You do not need to re-enter the key after this. It stays saved until you click **Clear Key**, use **Erase all my data**, uninstall the extension, or switch to a different browser profile.
@@ -244,7 +228,7 @@ The key is **not saved if the test fails**. Close the panel and click the cat ag
 ### Key storage and safety
 
 - The key is stored in this browser's extension storage (`chrome.storage.local`) and sent only to Google's Gemini API over HTTPS.
-- LeetCode page scripts run in a separate JavaScript world and cannot read the key.
+- The key is stored in extension storage and is never injected into the LeetCode page DOM. Page scripts have no access to extension storage; only the extension's background service worker reads the key to call Google's Gemini API.
 - The key is never included in session exports.
 - For extra safety, create a dedicated key restricted to the **Generative Language API** and set a usage cap in Google AI Studio.
 - If a screenshot or screen share ever exposes your key, revoke it in Google AI Studio and create a new one.
@@ -269,7 +253,7 @@ Use LeetCode's **Run** and **Submit** buttons normally. The extension passively 
 | Cat state | Meaning |
 | --- | --- |
 | **Sleeping / greyed out** | No failing Run/Submit verdict is available yet. The cat is intentionally disabled. |
-| **Key icon** | A failing attempt is waiting, but no Gemini API key is saved. Click the cat to add one. |
+| **Key icon** | A failing attempt is waiting, but no Gemini API key is saved. Click the cat for setup links to Google AI Studio and Extension Options. |
 | **Idle** | Ready to analyze a failing attempt. Hover shows "Where did I go wrong?". |
 | **Thinking** | A Gemini request is in progress. |
 | **Slow** | The request is taking longer than expected. The panel offers a one-click switch to the lite model and a retry. |
@@ -382,7 +366,7 @@ Mistake-step categories are a transparent keyword-based estimate from the model'
 | --- | --- |
 | **Cat is not visible** | Reload **LeetCode Bisect** on the extensions page, then refresh the LeetCode tab. Confirm the URL starts with `https://leetcode.com/problems/`. |
 | **Cat is greyed out / sleeping** | Run or submit a failing attempt first. The cat stays disabled until there is a failing verdict (or a flagged slow Accepted result). |
-| **Cat shows a key icon** | No API key is saved. Click the cat and paste a key after a failing attempt, or add it in Options. |
+| **Cat shows a key icon** | No API key is saved. Open Options to add one (the cat panel links there), then click the cat again. |
 | **"Extension was reloaded or disconnected"** | Refresh the LeetCode tab after reloading or updating the extension. Your saved key is still there. |
 | **Key test says the model is busy** | Temporary Gemini capacity spike. The extension retries and falls back automatically. If both models are busy, wait a moment and click **Try again**. |
 | **Answers are slow** | Switch to `gemini-3.5-flash-lite` in Options, or click the one-click switch button shown after 8 seconds. |
@@ -440,7 +424,7 @@ leetcode-bisect/
 │   ├── analyzer.js            # Gemini prompt builder, schema, validator, fallback helpers
 │   ├── stats.js               # Analytics, mistake classification, coaching
 │   ├── trigger-router.js      # Submission-start trigger contexts and origin verdict routing
-│   ├── content.js             # Cat UI, inline BYOK, result panel, console helpers
+│   ├── content.js             # Cat UI, key-setup walkthrough, result panel, console helpers
 │   ├── background.js          # Service worker: Gemini, key test/save, injection
 │   ├── options.html / .js     # Settings, exports, erase-all, analytics dashboard
 │   └── eval.js                # Accuracy-gate scoring helpers

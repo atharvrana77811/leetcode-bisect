@@ -61,7 +61,7 @@
 
 **Pass criteria:** A labeled set of ≥20 eligible real failing sessions (with stored problem title/statement) scores **≥10/20 hits** (predicted `first_bad_snapshot_index` exact or ±1 vs the hand label), reported separately for the frozen holdout set, **and beats both no-model baselines** (always-first-snapshot and always-last-snapshot guesses scored the same way — trivial timelines can make ±1 hits easy). **Do not start M6/M7 until this gate passes.**
 
-**Status: WAIVED by user.** The harness/pipeline was verified live on real sessions (context capture, export, dry-run eligibility, verdict fix) and partial collection reached 11 eligible of 22 sessions, but the numeric ≥10/20 gate was not run. The user directed proceeding to M6. This waiver does not change the harness — rerun the steps below anytime to measure the gate retroactively.
+**Status: Numeric gate not yet run.** The harness and pipeline were verified live on real sessions (context capture, export, dry-run eligibility, verdict fix) and partial collection reached 11 eligible of 22 sessions. The numeric >=10/20 gate still requires 20 labeled eligible sessions; rerun the steps below anytime to measure it.
 
 Harness: `src/eval.js` (scoring/eligibility) + `scripts/eval.js` (CLI) + `tests/eval.test.js`. Export comes from the options page (**Export all sessions (JSON)**).
 

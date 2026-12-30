@@ -42,8 +42,8 @@ Character count of the summary: 121 / 132.
 > - **Mistake-pattern coaching:** "This is your 4th off-by-one this week."
 > - **My Analytics:** local dashboard of solved rate, failed problems, and
 >   mistake steps.
-> - **Inline key setup:** paste your Gemini key right in the panel; it is tested
->   automatically and stored only in this browser.
+> - **Guided key setup:** the cat links to Google AI Studio and Extension Options,
+>   where you paste, save, and test your Gemini key; it is stored only in this browser.
 >
 > Privacy: no backend, no analytics, no tracking. Problem statements are capped
 > at 1,500 characters and stored locally; code is sent to Gemini only when you
@@ -72,8 +72,7 @@ advertising, no analytics.
 2. **Failed submit + answer** — Wrong Answer verdict on the page with the cat
    panel open showing first bad snapshot, why it is wrong, what to do instead,
    optimal approach, and coaching line.
-3. **Inline BYOK setup** — Cat panel showing the 3-step "Open AI Studio → copy
-   key → paste here" flow with a green "✓ Key works and was saved" state.
+3. **Key setup walkthrough** - Cat panel showing the 3-step "Open AI Studio -> copy key -> open Extension Options" flow; key entry and testing happen only in Options.
 4. **Accepted but slow** — Accepted verdict panel with runtime/memory percentile
    and bottom-30% hint + "Which edit made it slower?" button.
 5. **Analytics dashboard** — Options page "My Analytics" plain-language summary.

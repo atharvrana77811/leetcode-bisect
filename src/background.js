@@ -203,7 +203,7 @@ async function analyzeWithGemini({ promptText, validIndices }) {
     return {
       ok: false,
       errorCode: "MISSING_API_KEY",
-      error: "No Gemini API key configured. Add your key in the cat panel or Extension Options.",
+      error: "No Gemini API key configured. Add your key in Extension Options.",
     };
   }
 
@@ -243,8 +243,8 @@ async function analyzeWithGemini({ promptText, validIndices }) {
   };
 }
 
-// Inline BYOK: tests a pasted key against the real endpoint and only saves it
-// when Gemini answers OK, so the UI can show a green check immediately.
+// Tests a pasted key against the real endpoint and only saves it when Gemini
+// answers OK, so the UI can show a green check immediately.
 async function setupApiKey({ apiKey, model }) {
   const key = String(apiKey || "").trim();
   if (!key) return { ok: false, error: "Paste a Gemini API key first." };
