@@ -30,14 +30,15 @@ Character count of the summary: 121 / 132.
 >    failing test case.
 > 3. After a failure, click the cat near the Run/Submit buttons. Your edit
 >    timeline + failing case are sent to Google Gemini using **your own free API
->    key**; the cat answers with the first bad snapshot, why it is wrong, a
->    concrete fix, and the optimal complexity.
+>    key**; Gemini reads the timeline (no automated binary search) and the cat
+>    answers with the first bad snapshot, why it is wrong, a concrete fix, and
+>    the optimal complexity.
 >
 > Also included:
 > - **Accepted but slow?** Shows runtime/memory percentile and flags bottom-30%
 >   solutions with a one-line hint (no extra API call).
-> - **Complexity bisect:** asks which edit introduced a TLE regression, using the
->   same snapshot history.
+> - **Complexity analysis:** asks which edit introduced a TLE regression, using
+>   the same snapshot history.
 > - **Mistake-pattern coaching:** "This is your 4th off-by-one this week."
 > - **My Analytics:** local dashboard of solved rate, failed problems, and
 >   mistake steps.

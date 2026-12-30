@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const diffLib = require("../src/diff.js");
 const {
   createSessionRecorder,
+  applyVerdictToSession,
   exportSessionJson,
   anonymizeSession,
   anonymizeSessionsForSharing,
@@ -305,4 +306,113 @@ test("recordVerdict flushes pending edits, attaches snapshotIndex, and ends only
   assert.equal(rec.getSession().endReason, "accepted");
   assert.ok(rec.getSession().endedAt !== null);
   assert.equal(rec.getSession().verdicts.length, 3);
+});
+
+test("submission boundary pins verdict snapshot and typing while polling is not blamed", () => {
+  const clock = createFakeClock();
+  const rec = createSessionRecorder({
+    problemSlug: "3sum-closest",
+    diffLib,
+    now: clock.now,
+    scheduleTimer: clock.scheduleTimer,
+    clearTimer: clock.clearTimer,
+  });
+
+  rec.handleCodeUpdate("int solve() { return 0; }", "cpp", "init");
+  rec.handleCodeUpdate("int solve() { return 1; }", "cpp", "change");
+  clock.advanceBy(2000);
+  assert.equal(rec.getSession().snapshots.length, 1);
+
+  // User edits again and immediately clicks Submit (pending debounce not committed yet).
+  rec.handleCodeUpdate("int solve() { return 2; }", "cpp", "change");
+  // Submission starts: content flushes to capture the submitted snapshot boundary.
+  rec.flush();
+  assert.equal(rec.getSession().snapshots.length, 2);
+  const boundary = rec.getSession().snapshots.length - 1;
+
+  // User keeps typing while LeetCode polls; this commits another snapshot later.
+  rec.handleCodeUpdate("int solve() { return 3; }", "cpp", "change");
+  clock.advanceBy(2000);
+  assert.equal(rec.getSession().snapshots.length, 3);
+
+  const wa = rec.recordVerdict(
+    {
+      verdict: "Wrong Answer",
+      source: "submit",
+      failingCase: { input: "1", expectedOutput: "2", actualOutput: "2", error: null },
+    },
+    { snapshotIndex: boundary }
+  );
+  assert.equal(wa.snapshotIndex, 1);
+  assert.equal(rec.getSession().snapshots[1].index, 1);
+});
+
+test("Accepted submit with boundary drops pending typing instead of committing it", () => {
+  const clock = createFakeClock();
+  const rec = createSessionRecorder({
+    problemSlug: "two-sum",
+    diffLib,
+    now: clock.now,
+    scheduleTimer: clock.scheduleTimer,
+    clearTimer: clock.clearTimer,
+  });
+
+  rec.handleCodeUpdate("a", "cpp", "init");
+  rec.handleCodeUpdate("b", "cpp", "change");
+  clock.advanceBy(2000);
+  rec.handleCodeUpdate("c", "cpp", "change");
+  rec.flush();
+  const boundary = rec.getSession().snapshots.length - 1;
+  assert.equal(boundary, 1);
+
+  // Typing during the Accepted check poll stays pending; it must be dropped.
+  rec.handleCodeUpdate("d", "cpp", "change");
+  const accepted = rec.recordVerdict(
+    { verdict: "Accepted", source: "submit", failingCase: null },
+    { snapshotIndex: boundary }
+  );
+  assert.equal(accepted.snapshotIndex, 1);
+  assert.equal(rec.getSession().snapshots.length, 2);
+  assert.equal(clock.pendingCount(), 0);
+  assert.equal(rec.getSession().endReason, "accepted");
+});
+
+test("discard cancels pending debounce without persisting or ending the session", () => {
+  const clock = createFakeClock();
+  const updates = [];
+  const rec = createSessionRecorder({
+    problemSlug: "two-sum",
+    diffLib,
+    now: clock.now,
+    scheduleTimer: clock.scheduleTimer,
+    clearTimer: clock.clearTimer,
+    onSessionUpdate: (s, snap) => updates.push({ s, snap }),
+  });
+
+  rec.handleCodeUpdate("a", "cpp", "init");
+  rec.handleCodeUpdate("b", "cpp", "change");
+  assert.equal(clock.pendingCount(), 1);
+  const before = updates.length;
+
+  rec.discard();
+  clock.advanceBy(5000);
+  assert.equal(rec.getSession().snapshots.length, 0);
+  assert.equal(updates.length, before);
+  assert.equal(rec.getSession().endedAt, null);
+});
+
+test("applyVerdictToSession rejects late verdicts after Accepted submit", () => {
+  const session = {
+    id: "sess_1",
+    problemSlug: "two-sum",
+    startedAt: 100,
+    endedAt: 500,
+    endReason: "accepted",
+    snapshots: [{ index: 0 }],
+    verdicts: [{ verdict: "Accepted", source: "submit", snapshotIndex: 0 }],
+  };
+  assert.equal(
+    applyVerdictToSession(session, { verdict: "Runtime Error", source: "run" }),
+    null
+  );
 });

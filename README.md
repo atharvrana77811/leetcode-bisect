@@ -12,7 +12,7 @@
 <p align="center">
   <a href="manifest.json"><img src="https://img.shields.io/badge/Manifest-V3-4285F4?style=for-the-badge&amp;logo=googlechrome&amp;logoColor=white" alt="Manifest V3" /></a>
   <a href="#set-up-your-gemini-api-key-byok"><img src="https://img.shields.io/badge/Gemini-BYOK-8E75B2?style=for-the-badge&amp;logo=google&amp;logoColor=white" alt="Gemini BYOK" /></a>
-  <a href="#run-the-automated-tests"><img src="https://img.shields.io/badge/Tests-60%20passing-2ea44f?style=for-the-badge&amp;logo=node.js&amp;logoColor=white" alt="60 passing tests" /></a>
+  <a href="#run-the-automated-tests"><img src="https://img.shields.io/badge/Tests-75%20passing-2ea44f?style=for-the-badge&amp;logo=node.js&amp;logoColor=white" alt="75 passing tests" /></a>
   <a href="#installation"><img src="https://img.shields.io/badge/No%20build%20step-Plain%20JS-f7c948?style=for-the-badge" alt="Plain JS, no build step" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=for-the-badge" alt="MIT License" /></a>
 </p>
@@ -35,7 +35,7 @@
 
 When a LeetCode submission fails, the error message only tells you **what** is wrong with the final version of your code. It does not tell you **when** the bug entered your solution. After ten edits, three approaches, and a few hasty changes, the broken line is usually somewhere in the middle of your history.
 
-LeetCode Bisect watches your editor locally while you solve, records debounced snapshots of your code, and passively captures every Run and Submit verdict. When you click the cat after a failure, it sends the relevant edit timeline to **Google Gemini using your own free API key** and returns:
+LeetCode Bisect watches your editor locally while you solve, records debounced snapshots of your code after short pauses in typing, and passively captures every Run and Submit verdict. When you click the cat after a failure, it sends the relevant edit timeline to **Google Gemini using your own free API key** and returns:
 
 | Result | What it tells you |
 | --- | --- |
@@ -44,6 +44,8 @@ LeetCode Bisect watches your editor locally while you solve, records debounced s
 | **What to do instead** | A concrete fix or reasoning change |
 | **Optimal approach** | The expected time/space complexity and technique |
 | **Next error →** | Walks through additional distinct bugs in the same timeline |
+
+> **About the name and snapshots:** "Bisect" is historical naming — the extension does **not** run an automated binary search. It records snapshots after short typing pauses (not on every Run/Submit click), and Gemini reads the capped edit timeline to identify the first bad snapshot. When a Run/Submit request starts, any pending typing is committed and pinned as the submission boundary, so edits made while the verdict is polling are not blamed.
 
 The cat mascot sits near the **Run** and **Submit** buttons. It sleeps until you have something to analyze, shows a key when setup is needed, and wakes up when a failing attempt is waiting.
 
@@ -99,7 +101,7 @@ Detailed walkthroughs: [Installation](#installation) · [Gemini API key setup](#
 - **Inline API key setup** — after a failing attempt, click the key icon on the cat, paste your key, and it is tested automatically before being saved.
 - **One-time key storage** — your key is saved locally and persists across reloads, tabs, browser restarts, and extension updates.
 - **Accepted but slow?** — shows runtime and memory percentile feedback after an Accepted submission and flags bottom-30% results with a heuristic hint.
-- **Complexity bisect** — Time Limit Exceeded verdicts use the complexity prompt automatically; slow Accepted results offer a **Which edit made it slower?** button.
+- **Complexity analysis** — Time Limit Exceeded verdicts use the complexity prompt automatically; slow Accepted results offer a **Which edit made it slower?** button.
 - **Mistake-pattern coaching** — short notes such as "This is your 4th off-by-one this week", plus an analytics dashboard in Options.
 - **Resilient Gemini requests** — if a model is temporarily overloaded, the extension retries once and falls back to the other preset model for that request.
 - **Local-first privacy** — no backend, no analytics, no tracking. Code is sent to Gemini only when you explicitly request an analysis or test a key.
@@ -421,7 +423,7 @@ LeetCode Bisect uses two isolated JavaScript worlds plus a Manifest V3 service w
 2. **ISOLATED-world content scripts** record debounced snapshots, normalize verdicts, render the cat and result panel, and store sessions locally.
 3. **MV3 background service worker** (`src/background.js`) handles Gemini requests, key testing and saving, model selection, and SPA fallback injection. API keys stay out of page contexts.
 
-The analyzer builds a strict JSON-schema prompt with static instructions first and dynamic problem content last. Responses are validated before display so malformed output becomes a visible error rather than broken UI.
+The analyzer builds a strict JSON-schema prompt with static instructions first and dynamic problem content last. Responses are validated before display so malformed output becomes a visible error rather than broken UI. Gemini reads the timeline directly; there is no automated binary-search loop despite the project name. Verdicts are routed by submission trigger and origin problem even after SPA navigation, and "Erase all my data" coordinates with open tabs plus a storage erase-marker guard so stale tabs cannot write sessions back.
 
 ### Project structure
 
@@ -437,13 +439,14 @@ leetcode-bisect/
 │   ├── storage.js             # Local persistence, caps, session cache
 │   ├── analyzer.js            # Gemini prompt builder, schema, validator, fallback helpers
 │   ├── stats.js               # Analytics, mistake classification, coaching
+│   ├── trigger-router.js      # Submission-start trigger contexts and origin verdict routing
 │   ├── content.js             # Cat UI, inline BYOK, result panel, console helpers
 │   ├── background.js          # Service worker: Gemini, key test/save, injection
 │   ├── options.html / .js     # Settings, exports, erase-all, analytics dashboard
 │   └── eval.js                # Accuracy-gate scoring helpers
 ├── scripts/eval.js            # Node evaluation CLI
 ├── samples/                   # Synthetic sessions + labels for harness smoke tests
-├── tests/                     # node:test unit tests (60 tests)
+├── tests/                     # node:test unit tests (75 tests)
 ├── docs/                      # Banner, demo GIF, Chrome Web Store listing copy
 ├── TESTING.md                 # Manual test checklists per milestone
 ├── HANDOFF.md                 # Current status and project history
@@ -463,7 +466,7 @@ No dependencies and no build step are required. Node.js 18+ is needed only for t
 node --test tests/*.test.js
 ```
 
-Current automated coverage: **60 passing tests** across diffing, session recording, verdict normalization, storage caps and write queues, analyzer prompts and validation, stats, evaluation scoring, and model-fallback helpers.
+Current automated coverage: **75 passing tests** across diffing, session recording and snapshot boundaries, verdict normalization, storage caps/write queues and erase-marker guards, trigger origin routing, analyzer prompts and validation, stats, evaluation scoring, and model-fallback helpers. There is no in-repository browser E2E harness; browser flows are checked manually with [TESTING.md](TESTING.md).
 
 ### Smoke-test the evaluation harness
 

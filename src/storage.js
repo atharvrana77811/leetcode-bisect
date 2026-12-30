@@ -6,6 +6,7 @@ var LC_BISECT_STORAGE = (() => {
   const KEY_PREFIX = "lc_bisect_problem:";
   const ACTIVE_CACHE_PREFIX = "lc_bisect_active:";
   const ANALYSES_KEY = "lc_bisect_analyses";
+  const ERASE_MARKER_KEY = "lc_bisect_erased_at";
   const DEFAULT_MAX_BYTES_PER_PROBLEM = 200 * 1024;
   const DEFAULT_MAX_SESSIONS_PER_PROBLEM = 25;
   const DEFAULT_MAX_ANALYSES = 200;
@@ -29,6 +30,52 @@ var LC_BISECT_STORAGE = (() => {
     throw new Error("chrome.storage.local is not available");
   }
 
+  // Erase marker guard: background/options stamp lc_bisect_erased_at at the
+  // start of "Erase all my data". Any write originating from a session/analysis
+  // that started before the marker is rejected, so a tab that missed the
+  // broadcast (asleep/frozen/loading) cannot resurrect erased data.
+  async function readEraseMarker(storageArea, options = {}) {
+    if (options.ignoreEraseMarker) return 0;
+    if (!storageArea || typeof storageArea.get !== "function") return 0;
+    try {
+      const result = await storageArea.get(ERASE_MARKER_KEY);
+      const value = Number(result?.[ERASE_MARKER_KEY]);
+      return Number.isFinite(value) && value > 0 ? value : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  function isBeforeErase(timestamp, marker) {
+    return (
+      Number.isFinite(timestamp) &&
+      Number.isFinite(marker) &&
+      marker > 0 &&
+      timestamp < marker
+    );
+  }
+
+  function localStorageArea(options = {}) {
+    if (options.storageArea) return options.storageArea;
+    if (typeof chrome !== "undefined" && chrome.storage?.local) {
+      return chrome.storage.local;
+    }
+    return null;
+  }
+
+  function trackPending(promise) {
+    const tracked = promise.then(
+      () => {
+        pendingOps.delete(tracked);
+      },
+      () => {
+        pendingOps.delete(tracked);
+      }
+    );
+    pendingOps.add(tracked);
+    return promise;
+  }
+
   // Temporary per-problem snapshot cache: chrome.storage.session is memory-backed,
   // faster than local, and auto-clears when the browser session ends.
   function sessionCacheArea(options = {}) {
@@ -42,8 +89,13 @@ var LC_BISECT_STORAGE = (() => {
   async function cacheActiveSession(session, options = {}) {
     const area = sessionCacheArea(options);
     if (!area || !session || !session.problemSlug) return false;
+    const localArea = localStorageArea(options);
+    const marker = await readEraseMarker(localArea, options);
+    if (isBeforeErase(session.startedAt, marker)) return false;
     const key = `${ACTIVE_CACHE_PREFIX}${session.problemSlug}`;
-    await area.set({ [key]: session });
+    await trackPending(
+      Promise.resolve(area.set({ [key]: session })).then(() => undefined)
+    );
     return true;
   }
 
@@ -277,6 +329,8 @@ var LC_BISECT_STORAGE = (() => {
     const key = getProblemKey(session.problemSlug);
 
     return enqueueWrite(key, async () => {
+      const marker = await readEraseMarker(storageArea, options);
+      if (isBeforeErase(session.startedAt, marker)) return null;
       const existing = await getProblemSessions(session.problemSlug, { storageArea });
       const idx = existing.findIndex((s) => s.id === session.id);
       if (idx >= 0) {
@@ -301,9 +355,11 @@ var LC_BISECT_STORAGE = (() => {
     if (!problemSlug || !sessionId || typeof updater !== "function") return null;
 
     return enqueueWrite(key, async () => {
+      const marker = await readEraseMarker(storageArea, options);
       const existing = await getProblemSessions(problemSlug, { storageArea });
       const idx = existing.findIndex((s) => s.id === sessionId);
       if (idx < 0) return null;
+      if (isBeforeErase(existing[idx]?.startedAt, marker)) return null;
       const updated = updater(existing[idx]);
       if (!updated) return null;
       existing[idx] = updated;
@@ -358,6 +414,8 @@ var LC_BISECT_STORAGE = (() => {
       throw new Error("analysis record is required");
     }
     return enqueueWrite(key, async () => {
+      const marker = await readEraseMarker(storageArea, options);
+      if (isBeforeErase(record.timestamp, marker)) return null;
       const existing = await getAnalyses({ storageArea, analysesKey: key });
       const next = [...existing, { ...record }].slice(-maxAnalyses);
       await setWithQuotaEviction(storageArea, { [key]: next }, options);
@@ -369,6 +427,9 @@ var LC_BISECT_STORAGE = (() => {
     KEY_PREFIX,
     ACTIVE_CACHE_PREFIX,
     ANALYSES_KEY,
+    ERASE_MARKER_KEY,
+    readEraseMarker,
+    isBeforeErase,
     DEFAULT_MAX_ANALYSES,
     DEFAULT_MAX_BYTES_PER_PROBLEM,
     DEFAULT_MAX_SESSIONS_PER_PROBLEM,

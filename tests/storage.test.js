@@ -13,6 +13,9 @@ const {
   getCachedSession,
   clearCachedSession,
   writeBatch,
+  updateSession,
+  whenIdle,
+  ERASE_MARKER_KEY,
   ANALYSES_KEY,
 } = require("../src/storage.js");
 
@@ -168,4 +171,120 @@ test("getAllProblemSessions returns sessions grouped by problem slug", async () 
 
   const all = await getAllProblemSessions({ storageArea });
   assert.deepEqual(Object.keys(all).sort(), ["two-sum", "valid-parentheses"]);
+});
+
+test("erase marker rejects stale session, analysis, and cache writes but allows new ones", async () => {
+  const storageArea = createMockStorageArea();
+  const cacheArea = createMockStorageArea();
+
+  const oldSession = {
+    id: "sess_old",
+    problemSlug: "two-sum",
+    startedAt: 1000,
+    snapshots: [],
+    verdicts: [],
+  };
+  await upsertSession(oldSession, { storageArea });
+
+  const erasedAt = 2000;
+  await storageArea.set({ [ERASE_MARKER_KEY]: erasedAt });
+
+  // Stale upsert/update from a tab that missed the broadcast must be ignored.
+  assert.equal(
+    await upsertSession({ ...oldSession, snapshots: [{ index: 0 }] }, { storageArea }),
+    null
+  );
+  assert.equal(
+    await updateSession(
+      "two-sum",
+      "sess_old",
+      (s) => ({ ...s, endReason: "accepted" }),
+      { storageArea }
+    ),
+    null
+  );
+  assert.equal(
+    await appendAnalysis(
+      { problemSlug: "two-sum", timestamp: 1500, why: "stale" },
+      { storageArea }
+    ),
+    null
+  );
+  assert.equal(
+    await cacheActiveSession(oldSession, { storageArea, cacheArea }),
+    false
+  );
+
+  // Sessions/analyses/caches created after the erase marker still write.
+  const newSession = {
+    id: "sess_new",
+    problemSlug: "two-sum",
+    startedAt: 3000,
+    snapshots: [],
+    verdicts: [],
+  };
+  const saved = await upsertSession(newSession, { storageArea });
+  assert.ok(Array.isArray(saved));
+  assert.ok(saved.some((s) => s.id === "sess_new"));
+
+  const updated = await updateSession(
+    "two-sum",
+    "sess_new",
+    (s) => ({ ...s, endReason: "accepted", endedAt: 4000 }),
+    { storageArea }
+  );
+  assert.equal(updated.endReason, "accepted");
+
+  const analyses = await appendAnalysis(
+    { problemSlug: "two-sum", timestamp: 3500, why: "fresh" },
+    { storageArea }
+  );
+  assert.equal(analyses.length, 1);
+  assert.equal(
+    await cacheActiveSession(newSession, { storageArea, cacheArea }),
+    true
+  );
+});
+
+test("whenIdle waits for an in-flight storage write to settle", async () => {
+  const base = createMockStorageArea();
+  let releaseGate;
+  const gate = new Promise((resolve) => {
+    releaseGate = resolve;
+  });
+  let setStarted = false;
+  const storageArea = {
+    ...base,
+    async set(obj) {
+      setStarted = true;
+      await gate;
+      return base.set(obj);
+    },
+  };
+
+  const pending = upsertSession(
+    { id: "sess_slow", problemSlug: "two-sum", startedAt: 100, snapshots: [] },
+    { storageArea }
+  );
+  let spins = 0;
+  while (!setStarted && spins < 100) {
+    await Promise.resolve();
+    spins += 1;
+  }
+  assert.equal(setStarted, true);
+
+  let idle = false;
+  const idlePromise = whenIdle().then(() => {
+    idle = true;
+  });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(idle, false, "whenIdle must not resolve before the write settles");
+
+  releaseGate();
+  await pending;
+  await idlePromise;
+  assert.equal(idle, true);
+  const sessions = await getProblemSessions("two-sum", { storageArea });
+  assert.equal(sessions.length, 1);
 });

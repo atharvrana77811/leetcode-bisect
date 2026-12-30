@@ -62,6 +62,54 @@ var LC_BISECT_SESSION = (() => {
   }
 
   /**
+   * Pure verdict attachment for an already-persisted session (e.g. after SPA
+   * navigation ended the in-memory recorder). Applies the same snapshot
+   * boundary rules as recordVerdict, but never flushes pending edits because
+   * stored sessions have none. Rejects late verdicts once a session has an
+   * Accepted submit, so a slow Run check cannot attach to or resurrect it.
+   */
+  function applyVerdictToSession(session, verdictData, options = {}) {
+    if (!session || typeof session !== "object" || !verdictData) return null;
+    if (session.endReason === "accepted") return null;
+
+    const verdicts = Array.isArray(session.verdicts) ? session.verdicts : [];
+    if (
+      verdicts.some(
+        (v) => v && v.verdict === "Accepted" && v.source === "submit"
+      )
+    ) {
+      return null;
+    }
+
+    const hasBoundary =
+      options && Object.prototype.hasOwnProperty.call(options, "snapshotIndex");
+    const snapshots = Array.isArray(session.snapshots) ? session.snapshots : [];
+    const latestIndex = snapshots.length > 0 ? snapshots.length - 1 : null;
+    let snapshotIndex;
+    if (verdictData.snapshotIndex !== null && verdictData.snapshotIndex !== undefined) {
+      snapshotIndex = verdictData.snapshotIndex;
+    } else if (hasBoundary) {
+      snapshotIndex = options.snapshotIndex ?? null;
+    } else {
+      snapshotIndex = latestIndex;
+    }
+
+    const savedVerdict = cloneVerdict({ ...verdictData, snapshotIndex });
+    const next = {
+      ...session,
+      snapshots: snapshots.map((s) => ({ ...s })),
+      verdicts: [...verdicts, savedVerdict],
+    };
+
+    if (savedVerdict.verdict === "Accepted" && savedVerdict.source === "submit") {
+      next.endedAt = Number.isFinite(options.now) ? options.now : Date.now();
+      next.endReason = "accepted";
+    }
+
+    return { session: cloneSession(next), verdict: cloneVerdict(savedVerdict) };
+  }
+
+  /**
    * Creates a debounced recorder for one problem-solving session.
    */
   function createSessionRecorder(options) {
@@ -342,6 +390,7 @@ var LC_BISECT_SESSION = (() => {
     MAX_STORED_STATEMENT_CHARS,
     IMMEDIATE_BASELINE_REASONS,
     createSessionRecorder,
+    applyVerdictToSession,
     exportSessionJson,
     anonymizeSession,
     anonymizeSessionsForSharing,

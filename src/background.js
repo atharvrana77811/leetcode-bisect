@@ -23,6 +23,7 @@ const CONTENT_SCRIPTS = [
   "src/storage.js",
   "src/analyzer.js",
   "src/stats.js",
+  "src/trigger-router.js",
   "src/content.js",
 ];
 
@@ -308,6 +309,12 @@ function sendMessageToTab(tabId, message, timeoutMs = 1500) {
 }
 
 async function eraseAllData() {
+  const erasedAt = Date.now();
+  // 0) Stamp the erase marker FIRST. The storage layer rejects any write whose
+  //    session/analysis started before this timestamp, closing the window for
+  //    tabs that are asleep/frozen/loading and miss the broadcast below.
+  await chrome.storage.local.set({ [ERASE_MARKER_KEY]: erasedAt });
+
   let problemTabs = [];
   try {
     const tabs = await chrome.tabs.query({});
@@ -320,7 +327,9 @@ async function eraseAllData() {
   //    let in-flight writes settle BEFORE we delete storage, so stale state
   //    cannot resurrect erased sessions after this returns.
   const tabResults = await Promise.all(
-    problemTabs.map((tab) => sendMessageToTab(tab.id, { type: "DATA_ERASED", reason: "erase-all" }))
+    problemTabs.map((tab) =>
+      sendMessageToTab(tab.id, { type: "DATA_ERASED", reason: "erase-all", erasedAt })
+    )
   );
 
   const all = (await chrome.storage.local.get(null)) || {};
@@ -347,16 +356,13 @@ async function eraseAllData() {
     }
   }
 
-  // 2) A persisted marker catches any tab that was not reachable in step 1
-  //    (asleep/frozen/loading) via chrome.storage.onChanged.
-  await chrome.storage.local.set({ [ERASE_MARKER_KEY]: Date.now() });
-
   return {
     ok: true,
     sessions: sessionCount,
     analyses: analysisCount,
     tabsNotified: problemTabs.length,
     tabsAcked: tabResults.filter((result) => result && result.ok).length,
+    erasedAt,
   };
 }
 

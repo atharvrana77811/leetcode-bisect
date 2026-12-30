@@ -32,6 +32,7 @@
         "src/storage.js",
         "src/analyzer.js",
         "src/stats.js",
+        "src/trigger-router.js",
         "src/content.js"
       ],
       "run_at": "document_idle",

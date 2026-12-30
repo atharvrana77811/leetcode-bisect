@@ -19,10 +19,21 @@
   const ANALYZER =
     typeof LC_BISECT_ANALYZER !== "undefined" ? LC_BISECT_ANALYZER : null;
   const STATS = typeof LC_BISECT_STATS !== "undefined" ? LC_BISECT_STATS : null;
+  const ROUTER =
+    typeof LC_BISECT_TRIGGER_ROUTER !== "undefined" ? LC_BISECT_TRIGGER_ROUTER : null;
 
   console.log("[leetcode-bisect] loaded", window.location.href);
 
-  if (!SELECTORS || !DIFF || !VERDICT || !SESSION || !STORAGE || !ANALYZER || !STATS) {
+  if (
+    !SELECTORS ||
+    !DIFF ||
+    !VERDICT ||
+    !SESSION ||
+    !STORAGE ||
+    !ANALYZER ||
+    !STATS ||
+    !ROUTER
+  ) {
     console.warn("[leetcode-bisect] Missing required modules in ISOLATED world", {
       SELECTORS: !!SELECTORS,
       DIFF: !!DIFF,
@@ -31,6 +42,7 @@
       STORAGE: !!STORAGE,
       ANALYZER: !!ANALYZER,
       STATS: !!STATS,
+      ROUTER: !!ROUTER,
     });
     return;
   }
@@ -39,6 +51,7 @@
   const MASCOT_STYLE_ID = "lc-bisect-mascot-style";
   const PANEL_ID = "lc-bisect-result-panel";
   const API_KEY_STORAGE = "lc_bisect_gemini_api_key";
+  const ERASE_MARKER_KEY = "lc_bisect_erased_at";
   const LITE_MODEL = "gemini-3.5-flash-lite";
   const SLOW_RESPONSE_MS = 8000;
   const PERSIST_BATCH_MS = 400;
@@ -57,6 +70,11 @@
   let recorder = null;
   let activeSlug = null;
   let contextCaptureTimer = null;
+  // Erase-all state: once a marker/broadcast arrives, stale timers/writes are
+  // dropped and auto-starting sessions stays suppressed until the user types.
+  let erasedAt = 0;
+  let suppressAutoStartAfterErase = false;
+  const triggerRouter = ROUTER.createTriggerRouter();
   // Sequential analysis state: errors already shown for one session+verdict.
   // Cat click resets it (fresh first error); panel Next button continues it.
   let analysisSequence = null;
@@ -98,6 +116,10 @@
     }
   }
 
+  function isSessionBeforeErase(session) {
+    return erasedAt > 0 && ROUTER.isEventBeforeErase(session?.startedAt, erasedAt);
+  }
+
   function flushPersist() {
     if (pendingPersistTimer !== null) {
       clearTimeout(pendingPersistTimer);
@@ -107,8 +129,12 @@
     pendingPersist = null;
     if (!pending) return null;
     const { session, snapshot, verdict, clearCache } = pending;
+    if (!session || isSessionBeforeErase(session)) {
+      return Promise.resolve(null);
+    }
     return STORAGE.upsertSession(session)
-      .then(() => {
+      .then((saved) => {
+        if (saved === null) return;
         logPersist(session, snapshot, verdict);
         if (
           clearCache &&
@@ -123,6 +149,7 @@
   }
 
   function persistSession(session, snapshot, verdict) {
+    if (isSessionBeforeErase(session)) return;
     if (session && !session.endedAt && typeof STORAGE.cacheActiveSession === "function") {
       STORAGE.cacheActiveSession(session).catch(() => {});
     }
@@ -141,6 +168,21 @@
     }
     if (pendingPersistTimer === null) {
       pendingPersistTimer = setTimeout(flushPersist, PERSIST_BATCH_MS);
+    }
+  }
+
+  function requestCodeRead(reason = "session-init") {
+    try {
+      window.postMessage(
+        {
+          source: SELECTORS.MESSAGE_SOURCE_CONTENT,
+          type: "READ_CODE",
+          reason,
+        },
+        window.location.origin
+      );
+    } catch {
+      // The page bridge will retry on its own model sync.
     }
   }
 
@@ -165,6 +207,9 @@
       sessionId: recorder.getSession().id,
     });
     scheduleProblemContextCapture(slug);
+    // Ask the page bridge for the current editor buffer so the new session gets
+    // its baseline even if Monaco was already attached before this route change.
+    requestCodeRead("session-init");
     refreshMascotState();
   }
 
@@ -242,32 +287,19 @@
       return;
     }
     if (nextSlug !== activeSlug) {
+      if (suppressAutoStartAfterErase) {
+        activeSlug = null;
+        return;
+      }
       startSessionForSlug(nextSlug);
     }
   }
 
-  function handleVerdictEvent(data) {
-    syncRoute(data.url);
-    if (!recorder) return;
+  function isAcceptedSubmit(verdict) {
+    return Boolean(verdict) && verdict.verdict === "Accepted" && verdict.source === "submit";
+  }
 
-    const normalized = VERDICT.normalizeVerdict(data.payload, {
-      source: data.sourceType,
-      checkId: data.checkId,
-    });
-    if (!normalized) return;
-
-    const current = recorder.getSession();
-    const duplicate = current.verdicts.some(
-      (v) =>
-        normalized.submissionId &&
-        v.submissionId === normalized.submissionId &&
-        v.verdict === normalized.verdict
-    );
-    if (duplicate) return;
-
-    const saved = recorder.recordVerdict(normalized);
-    if (!saved) return;
-
+  function logMissingFailureDetails(saved, data) {
     if (
       saved.verdict !== "Accepted" &&
       saved.failingCase &&
@@ -279,30 +311,207 @@
         payload: data.payload,
       });
     }
+  }
 
-    if (saved.verdict === "Accepted" && saved.source === "submit") {
-      console.log("[leetcode-bisect] verdict captured (Accepted -> session ended)", saved);
-      const slug = activeSlug;
-      const completedSession = recorder.getSession();
-      const feedback = STATS.acceptedPerformanceFeedback(saved);
-      lastAcceptedTarget = { slug, session: completedSession, verdict: saved };
-      recorder = null;
-      activeSlug = null;
+  function isVerdictBeforeErase(data) {
+    const triggeredAt = Number.isFinite(data?.triggeredAt) ? data.triggeredAt : null;
+    if (triggeredAt !== null && erasedAt > 0) {
+      return ROUTER.isEventBeforeErase(triggeredAt, erasedAt);
+    }
+    return suppressAutoStartAfterErase;
+  }
+
+  function handleSubmissionStarted(data) {
+    if (!data) return;
+    const startedAt = Number.isFinite(data.startedAt) ? data.startedAt : Date.now();
+    if (ROUTER.isEventBeforeErase(startedAt, erasedAt)) return;
+    if (suppressAutoStartAfterErase) {
+      if (erasedAt > 0 && startedAt >= erasedAt) {
+        suppressAutoStartAfterErase = false;
+      } else {
+        return;
+      }
+    }
+
+    const currentSlug =
+      activeSlug || SELECTORS.extractProblemSlug(window.location.pathname);
+    const eventSlug =
+      data.slug ||
+      ROUTER.slugFromUrl(data.url) ||
+      ROUTER.slugFromUrl(data.pageUrl) ||
+      currentSlug;
+    if (!eventSlug) return;
+
+    if (!recorder && currentSlug === eventSlug) {
+      // e.g. Run again right after an Accepted submit ended the last session.
+      startSessionForSlug(eventSlug);
+    }
+
+    let sessionId = null;
+    let boundary = null;
+    if (recorder && activeSlug === eventSlug) {
+      // Capture the snapshot boundary at submit/run START. Flushing commits any
+      // debounced typing present at click time; later typing during polling is
+      // not allowed to become the submitted snapshot.
+      recorder.flush();
+      const session = recorder.getSession();
+      sessionId = session.id;
+      boundary = session.snapshots.length > 0 ? session.snapshots.length - 1 : null;
+    }
+
+    triggerRouter.recordStart(
+      { ...data, startedAt, slug: eventSlug },
+      { sessionId, boundary, fallbackSlug: eventSlug }
+    );
+  }
+
+  function handleActiveAccepted(saved, slug, recorderRef) {
+    const completedSession = recorderRef.getSession();
+    const feedback = STATS.acceptedPerformanceFeedback(saved);
+    lastAcceptedTarget = { slug, session: completedSession, verdict: saved };
+    recorder = null;
+    activeSlug = null;
+    if (feedback) renderAcceptedFeedback(saved);
+    mascotInfo = {
+      checked: true,
+      slug,
+      hasFailing: false,
+      slowAcceptedVerdict:
+        feedback && (feedback.slow || feedback.heavy) ? saved : null,
+    };
+    applyMascotStateFromInfo();
+    // Re-sync with persisted sessions once the immediate flush lands.
+    setTimeout(() => refreshMascotState(), PERSIST_BATCH_MS + 100);
+  }
+
+  function handleStoredAccepted(slug, session, saved) {
+    const feedback = STATS.acceptedPerformanceFeedback(saved);
+    lastAcceptedTarget = { slug, session, verdict: saved };
+    const currentSlug = SELECTORS.extractProblemSlug(window.location.pathname);
+    if (currentSlug === slug || !currentSlug) {
       if (feedback) renderAcceptedFeedback(saved);
-      mascotInfo = {
-        checked: true,
-        slug,
-        hasFailing: false,
-        slowAcceptedVerdict:
-          feedback && (feedback.slow || feedback.heavy) ? saved : null,
-      };
-      applyMascotStateFromInfo();
-      // Re-sync with persisted sessions once the immediate flush lands.
-      setTimeout(() => refreshMascotState(), PERSIST_BATCH_MS + 100);
+      if (currentSlug === slug) {
+        mascotInfo = {
+          checked: true,
+          slug,
+          hasFailing: false,
+          slowAcceptedVerdict:
+            feedback && (feedback.slow || feedback.heavy) ? saved : null,
+        };
+        applyMascotStateFromInfo();
+      }
+    }
+    setTimeout(() => refreshMascotState(), PERSIST_BATCH_MS + 100);
+  }
+
+  async function handleVerdictEvent(data) {
+    if (isVerdictBeforeErase(data)) return;
+
+    const normalized = VERDICT.normalizeVerdict(data.payload, {
+      source: data.sourceType,
+      checkId: data.checkId,
+    });
+    if (!normalized) return;
+
+    const activeInfo = recorder
+      ? { slug: activeSlug, sessionId: recorder.getSession().id }
+      : null;
+    const plan = ROUTER.planVerdictDelivery({
+      event: data,
+      router: triggerRouter,
+      active: activeInfo,
+    });
+    if (!plan || plan.target === "none") return;
+
+    if (plan.target === "active") {
+      if (!recorder || activeSlug !== plan.slug) return;
+      const current = recorder.getSession();
+      if (current.id !== plan.sessionId) return;
+
+      const duplicate = current.verdicts.some(
+        (v) =>
+          normalized.submissionId &&
+          v.submissionId === normalized.submissionId &&
+          v.verdict === normalized.verdict
+      );
+      if (duplicate) return;
+
+      const saved = plan.boundaryOptions
+        ? recorder.recordVerdict(normalized, plan.boundaryOptions)
+        : recorder.recordVerdict(normalized);
+      if (!saved) return;
+
+      logMissingFailureDetails(saved, data);
+      if (isAcceptedSubmit(saved)) {
+        console.log("[leetcode-bisect] verdict captured (Accepted -> session ended)", saved);
+        handleActiveAccepted(saved, plan.slug, recorder);
+        return;
+      }
+      refreshMascotState();
       return;
     }
 
-    refreshMascotState();
+    if (plan.target === "stored") {
+      let sessionId = plan.sessionId;
+      if (!sessionId) {
+        try {
+          const sessions = await STORAGE.getProblemSessions(plan.slug);
+          const triggerStartedAt = Number.isFinite(plan.trigger?.startedAt)
+            ? plan.trigger.startedAt
+            : null;
+          for (let i = sessions.length - 1; i >= 0; i -= 1) {
+            const candidate = sessions[i];
+            if (!candidate || !candidate.id) continue;
+            if (candidate.endReason === "accepted") continue;
+            if (
+              triggerStartedAt !== null &&
+              Number.isFinite(candidate.startedAt) &&
+              candidate.startedAt > triggerStartedAt
+            ) {
+              continue;
+            }
+            sessionId = candidate.id;
+            break;
+          }
+        } catch {
+          sessionId = null;
+        }
+        if (!sessionId) return;
+      }
+
+      let savedVerdict = null;
+      const updated = await STORAGE.updateSession(plan.slug, sessionId, (existing) => {
+        const duplicate =
+          Array.isArray(existing?.verdicts) &&
+          existing.verdicts.some(
+            (v) =>
+              normalized.submissionId &&
+              v.submissionId === normalized.submissionId &&
+              v.verdict === normalized.verdict
+          );
+        if (duplicate) return null;
+        const applied = SESSION.applyVerdictToSession(
+          existing,
+          normalized,
+          plan.boundaryOptions || {}
+        );
+        if (!applied) return null;
+        savedVerdict = applied.verdict;
+        return applied.session;
+      });
+      if (!updated || !savedVerdict) return;
+
+      logMissingFailureDetails(savedVerdict, data);
+      if (isAcceptedSubmit(savedVerdict)) {
+        console.log(
+          "[leetcode-bisect] stored verdict captured (Accepted -> session ended)",
+          savedVerdict
+        );
+        handleStoredAccepted(plan.slug, updated, savedVerdict);
+        return;
+      }
+      refreshMascotState();
+    }
   }
 
   function getOrCreatePanel() {
@@ -936,6 +1145,8 @@
     } catch {
       // Coaching is a nice-to-have; never block saving the analysis.
     }
+    if (token !== analysisToken) return;
+    if (erasedAt > 0 && ROUTER.isEventBeforeErase(record.timestamp, erasedAt)) return;
     if (typeof STORAGE.appendAnalysis === "function") {
       STORAGE.appendAnalysis(record).catch((err) =>
         console.warn("[leetcode-bisect] analysis save failed", err)
@@ -1072,6 +1283,13 @@
   }
 
   async function refreshMascotState() {
+    if (suppressAutoStartAfterErase) {
+      setMascotState("sleeping", {
+        disabled: true,
+        title: "Run a failing attempt first",
+      });
+      return;
+    }
     const seq = ++mascotCheckSeq;
     const slug = activeSlug || SELECTORS.extractProblemSlug(window.location.pathname);
     if (!slug) return;
@@ -1272,6 +1490,11 @@
     }
 
     if (data.type === "CODE_STATE") {
+      if (suppressAutoStartAfterErase) {
+        // Ignore stale bridge replays; only fresh typing resumes recording.
+        if (data.reason !== "change") return;
+        suppressAutoStartAfterErase = false;
+      }
       syncRoute(data.url);
       if (recorder) {
         recorder.handleCodeUpdate(data.code, data.language, data.reason);
@@ -1279,10 +1502,98 @@
       return;
     }
 
+    if (data.type === "SUBMISSION_STARTED") {
+      handleSubmissionStarted(data);
+      return;
+    }
+
     if (data.type === "VERDICT_EVENT") {
-      handleVerdictEvent(data);
+      handleVerdictEvent(data).catch((err) =>
+        console.warn("[leetcode-bisect] verdict handling failed", err)
+      );
     }
   });
+
+  async function handleDataErased(message = {}) {
+    const rawMarker = Number(message.erasedAt);
+    const marker = Number.isFinite(rawMarker) && rawMarker > 0 ? rawMarker : Date.now();
+    erasedAt = Math.max(erasedAt, marker);
+    suppressAutoStartAfterErase = true;
+
+    if (recorder) {
+      try {
+        // Drop pending debounce without committing/ending (endSession would persist).
+        recorder.discard();
+      } catch {
+        // Best-effort teardown; recorder is dropped below regardless.
+      }
+      recorder = null;
+    }
+    activeSlug = null;
+    clearContextCaptureRetry();
+
+    if (pendingPersistTimer !== null) {
+      clearTimeout(pendingPersistTimer);
+      pendingPersistTimer = null;
+    }
+    pendingPersist = null;
+
+    clearSlowTimer();
+    analysisToken += 1;
+    analysisInFlight = false;
+    analysisSequence = null;
+    lastAcceptedTarget = null;
+    triggerRouter.clear();
+
+    mascotCheckSeq += 1;
+    mascotApplySeq += 1;
+    mascotInfo = {
+      checked: false,
+      slug: null,
+      hasFailing: false,
+      slowAcceptedVerdict: null,
+    };
+
+    const panel = document.getElementById(PANEL_ID);
+    if (panel) panel.remove();
+    setMascotState("sleeping", {
+      disabled: true,
+      title: "Run a failing attempt first",
+    });
+
+    // Wait for any write already in the storage queue so the background can
+    // delete storage only after it has settled.
+    try {
+      if (typeof STORAGE.whenIdle === "function") await STORAGE.whenIdle();
+    } catch {
+      // Continue acknowledging: the storage erase-marker guard still applies.
+    }
+    return { ok: true };
+  }
+
+  if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
+    chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+      if (!message || message.type !== "DATA_ERASED") return false;
+      handleDataErased(message).then(
+        (result) => sendResponse(result),
+        () => sendResponse({ ok: false })
+      );
+      return true;
+    });
+  }
+
+  if (typeof chrome !== "undefined" && chrome.storage?.onChanged?.addListener) {
+    chrome.storage.onChanged.addListener((changes, areaName) => {
+      if (areaName !== "local") return;
+      const change = changes?.[ERASE_MARKER_KEY];
+      if (!change) return;
+      const marker = Number(change.newValue);
+      if (!Number.isFinite(marker) || marker <= 0 || marker <= erasedAt) return;
+      // Tab missed or raced the DATA_ERASED broadcast (asleep/frozen/loading):
+      // tear down local state and enter suppression mode on the marker itself.
+      handleDataErased({ erasedAt: marker }).catch(() => {});
+    });
+  }
 
   window.addEventListener("pagehide", () => {
     endCurrentSession("leave");

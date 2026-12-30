@@ -768,7 +768,7 @@ function buildDashboardTips(stats, buckets, failingTotal) {
 
   if (stats.totalSessions === 0) {
     tips.push(
-      "Solve a problem on LeetCode first. Every Run or Submit creates a snapshot you can review here."
+      "Solve a problem on LeetCode first. Snapshots are saved after short pauses in typing, and Run/Submit verdicts appear here after a submission."
     );
     return tips;
   }
@@ -1172,6 +1172,9 @@ clearBtn.addEventListener("click", async () => {
 });
 
 async function eraseLocallyFallback() {
+  // Stamp before deleting so open tabs' stale queued writes hit the storage
+  // erase-marker guard (the service worker is unavailable in this fallback).
+  await chrome.storage.local.set({ lc_bisect_erased_at: Date.now() });
   const prefix =
     typeof LC_BISECT_STORAGE !== "undefined" ? LC_BISECT_STORAGE.KEY_PREFIX : "lc_bisect_problem:";
   const cachePrefix =
@@ -1192,7 +1195,6 @@ async function eraseLocallyFallback() {
     const cacheKeys = Object.keys(sessionAll || {}).filter((k) => k.startsWith(cachePrefix));
     if (cacheKeys.length > 0) await chrome.storage.session.remove(cacheKeys);
   }
-  await chrome.storage.local.set({ lc_bisect_erased_at: Date.now() });
   return { ok: true, sessions: sessionCount, analyses: analysisCount, tabsNotified: 0 };
 }
 
@@ -1203,8 +1205,8 @@ eraseBtn.addEventListener("click", async () => {
     );
     if (!confirmed) return;
 
-    // The service worker first asks open problem tabs to discard live state and
-    // settle in-flight writes, then deletes storage and stamps an erase marker.
+    // The service worker stamps an erase marker, asks open problem tabs to
+    // discard live state and settle in-flight writes, then deletes storage.
     let result = null;
     try {
       result = await chrome.runtime.sendMessage({ type: "ERASE_ALL_DATA" });
