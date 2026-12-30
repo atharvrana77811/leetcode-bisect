@@ -295,6 +295,7 @@ function renderBarList(container, rows, emptyMessage, denominator = null) {
   for (const row of rows) {
     const wrap = document.createElement("div");
     wrap.className = "bar-row";
+    wrap.title = row.title || `${row.label}: ${row.count}`;
 
     const head = document.createElement("div");
     head.className = "bar-head";
@@ -337,119 +338,284 @@ const MISTAKE_TIPS = {
     "After each failed run, re-read only the last edit and write one input that exposes it.",
 };
 
-function hashString(text) {
-  let hash = 2166136261;
-  for (let i = 0; i < text.length; i += 1) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return hash >>> 0;
+const DASHBOARD_RANGES = [
+  { key: "all", label: "All time", ms: 0 },
+  { key: "7d", label: "Last 7 days", ms: 7 * 24 * 60 * 60 * 1000 },
+  { key: "30d", label: "Last 30 days", ms: 30 * 24 * 60 * 60 * 1000 },
+];
+
+const ERROR_BUCKET_META = [
+  { key: "one", label: "Just 1 error", tone: "" },
+  { key: "mid", label: "2–5 errors", tone: "warn" },
+  { key: "many", label: "6+ errors", tone: "danger" },
+];
+
+const dashboardState = {
+  range: "all",
+  bucket: "all",
+  expandedProblem: null,
+  showAllProblems: false,
+};
+
+let dashboardRaw = { sessionsData: {}, analyses: [] };
+
+function sessionTime(session) {
+  const value = session?.endedAt ?? session?.updatedAt ?? session?.startedAt ?? 0;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
 }
 
-function drawGlobe(canvas, sessions) {
-  if (!canvas || !canvas.getContext) return;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
+function failingBucketKey(failedRuns) {
+  if (failedRuns === 1) return "one";
+  if (failedRuns >= 2 && failedRuns <= 5) return "mid";
+  if (failedRuns > 5) return "many";
+  return null;
+}
 
-  const size = 220;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = Math.round(size * dpr);
-  canvas.height = Math.round(size * dpr);
-  canvas.style.width = `${size}px`;
-  canvas.style.height = `${size}px`;
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+function bucketLabel(key) {
+  return ERROR_BUCKET_META.find((bucket) => bucket.key === key)?.label || "";
+}
 
-  const cx = size / 2;
-  const cy = size / 2;
-  const r = 88;
-
-  ctx.clearRect(0, 0, size, size);
-
-  // Soft halo around the sphere.
-  const halo = ctx.createRadialGradient(cx, cy, r * 0.55, cx, cy, r * 1.24);
-  halo.addColorStop(0, "rgba(0, 212, 170, 0.16)");
-  halo.addColorStop(0.55, "rgba(0, 212, 170, 0.05)");
-  halo.addColorStop(1, "rgba(0, 212, 170, 0)");
-  ctx.beginPath();
-  ctx.arc(cx, cy, r * 1.24, 0, Math.PI * 2);
-  ctx.fillStyle = halo;
-  ctx.fill();
-
-  // Sphere body.
-  const sphere = ctx.createRadialGradient(cx - r * 0.35, cy - r * 0.4, r * 0.1, cx, cy, r);
-  sphere.addColorStop(0, "#17252f");
-  sphere.addColorStop(0.65, "#0c161e");
-  sphere.addColorStop(1, "#080d12");
-  ctx.beginPath();
-  ctx.arc(cx, cy, r, 0, Math.PI * 2);
-  ctx.fillStyle = sphere;
-  ctx.fill();
-
-  // Grid inside the sphere.
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(cx, cy, r, 0, Math.PI * 2);
-  ctx.clip();
-  ctx.strokeStyle = "rgba(0, 212, 170, 0.15)";
-  ctx.lineWidth = 1;
-
-  // Meridians.
-  for (let i = 1; i < 6; i += 1) {
-    const rx = r * Math.sin((i * Math.PI) / 6);
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, rx, r, 0, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-
-  // Parallels.
-  for (const latDeg of [-60, -30, 0, 30, 60]) {
-    const lat = (latDeg * Math.PI) / 180;
-    const y = cy - Math.sin(lat) * r;
-    const rx = Math.cos(lat) * r;
-    const ry = Math.max(2, rx * 0.16);
-    ctx.beginPath();
-    ctx.ellipse(cx, y, rx, ry, 0, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-
-  // One marker per session, placed deterministically so the globe is stable.
-  const maxDots = 80;
-  const step = Math.max(1, Math.ceil(sessions.length / maxDots));
-  const drawn = sessions.filter((_, index) => index % step === 0).slice(0, maxDots);
-  for (let i = 0; i < drawn.length; i += 1) {
-    const session = drawn[i];
-    const key = `${session?.id || ""}:${session?.problemSlug || ""}:${session?.startedAt || i}`;
-    const seed = hashString(key);
-    const u = (seed & 0xffff) / 0xffff;
-    const v = (seed >>> 16) / 0xffff;
-    const lon = (u - 0.5) * Math.PI * 1.5;
-    const lat = (v - 0.5) * Math.PI * 0.95;
-    const x = cx + r * 0.84 * Math.cos(lat) * Math.sin(lon);
-    const y = cy - r * 0.84 * Math.sin(lat);
-
-    let color = "0, 212, 170";
-    if (countFailingVerdicts(session) > 0 && !isSolvedSession(session)) {
-      color = "255, 165, 2";
+function listDashboardSessions(sessionsData) {
+  const list = [];
+  for (const [keySlug, sessions] of Object.entries(sessionsData || {})) {
+    if (!Array.isArray(sessions)) continue;
+    for (const session of sessions) {
+      if (!session || typeof session !== "object") continue;
+      list.push(
+        session.problemSlug ? session : { ...session, problemSlug: keySlug }
+      );
     }
-
-    ctx.beginPath();
-    ctx.arc(x, y, 5.5, 0, Math.PI * 2);
-    ctx.fillStyle = `rgba(${color}, 0.16)`;
-    ctx.fill();
-
-    ctx.beginPath();
-    ctx.arc(x, y, 2.4, 0, Math.PI * 2);
-    ctx.fillStyle = `rgba(${color}, 0.95)`;
-    ctx.fill();
   }
-  ctx.restore();
+  return list;
+}
 
-  // Rim.
-  ctx.beginPath();
-  ctx.arc(cx, cy, r, 0, Math.PI * 2);
-  ctx.strokeStyle = "rgba(0, 212, 170, 0.38)";
-  ctx.lineWidth = 1.2;
-  ctx.stroke();
+function filterDashboardRange(sessionsData, analyses, rangeKey) {
+  const range = DASHBOARD_RANGES.find((item) => item.key === rangeKey);
+  if (!range || !range.ms) {
+    return { sessionsData: sessionsData || {}, analyses: Array.isArray(analyses) ? analyses : [] };
+  }
+  const cutoff = Date.now() - range.ms;
+  const filteredData = {};
+  for (const [slug, list] of Object.entries(sessionsData || {})) {
+    if (!Array.isArray(list)) continue;
+    const kept = list.filter((session) => sessionTime(session) >= cutoff);
+    if (kept.length > 0) filteredData[slug] = kept;
+  }
+  const filteredAnalyses = (Array.isArray(analyses) ? analyses : []).filter(
+    (analysis) => Number.isFinite(analysis?.timestamp) && analysis.timestamp >= cutoff
+  );
+  return { sessionsData: filteredData, analyses: filteredAnalyses };
+}
+
+function formatDashboardDate(timestamp) {
+  if (!timestamp) return "Unknown";
+  try {
+    return new Date(timestamp).toLocaleString(undefined, {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return new Date(timestamp).toLocaleString();
+  }
+}
+
+function renderErrorBuckets(container, buckets, failingTotal, selectedKey) {
+  if (!container) return;
+  container.innerHTML = "";
+  if (failingTotal === 0) {
+    const empty = document.createElement("p");
+    empty.className = "empty";
+    empty.textContent =
+      "No failing sessions yet. After a failed run, the error count will appear here.";
+    container.appendChild(empty);
+    return;
+  }
+  const maxCount = Math.max(1, buckets.one, buckets.mid, buckets.many);
+  for (const meta of ERROR_BUCKET_META) {
+    const count = buckets[meta.key];
+    const pct = Math.round((count / failingTotal) * 100);
+    const active = selectedKey === meta.key;
+
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "bucket-row";
+    button.setAttribute("aria-pressed", active ? "true" : "false");
+    button.title = active
+      ? `${count} of ${failingTotal} failing sessions — click to clear this filter`
+      : `${count} of ${failingTotal} failing sessions — click to filter the problems and verdicts below`;
+
+    const head = document.createElement("div");
+    head.className = "bar-head";
+    const label = document.createElement("span");
+    label.textContent = meta.label;
+    const value = document.createElement("strong");
+    value.textContent = `${count} (${pct}%)`;
+    head.append(label, value);
+
+    const track = document.createElement("div");
+    track.className = "bar-track";
+    const fill = document.createElement("div");
+    fill.className = `bar-fill${meta.tone ? ` ${meta.tone}` : ""}`;
+    fill.style.width =
+      count > 0 ? `${Math.max(4, Math.round((count / maxCount) * 100))}%` : "0%";
+    track.appendChild(fill);
+
+    button.append(head, track);
+    button.addEventListener("click", () => {
+      dashboardState.bucket = dashboardState.bucket === meta.key ? "all" : meta.key;
+      renderDashboardView();
+    });
+    container.appendChild(button);
+  }
+}
+
+function collectProblemStats(sessions, analyses) {
+  const problems = new Map();
+  const sessionSlugById = new Map();
+
+  for (const session of sessions) {
+    const slug = session.problemSlug || "unknown";
+    if (session.id) sessionSlugById.set(session.id, slug);
+    let entry = problems.get(slug);
+    if (!entry) {
+      entry = {
+        slug,
+        title: session.problemTitle || "",
+        total: 0,
+        solved: 0,
+        failing: 0,
+        failedRuns: 0,
+        catAsks: 0,
+        verdicts: {},
+        lastAt: 0,
+      };
+      problems.set(slug, entry);
+    }
+    if (!entry.title && session.problemTitle) entry.title = session.problemTitle;
+    entry.total += 1;
+    if (isSolvedSession(session)) entry.solved += 1;
+    const failedRuns = countFailingVerdicts(session);
+    if (failedRuns > 0) {
+      entry.failing += 1;
+      entry.failedRuns += failedRuns;
+    }
+    const verdicts = Array.isArray(session.verdicts) ? session.verdicts : [];
+    for (const verdict of verdicts) {
+      if (verdict && typeof verdict.verdict === "string") {
+        entry.verdicts[verdict.verdict] = (entry.verdicts[verdict.verdict] || 0) + 1;
+      }
+    }
+    entry.lastAt = Math.max(entry.lastAt, sessionTime(session));
+  }
+
+  for (const analysis of analyses) {
+    const slug = analysis?.problemSlug || sessionSlugById.get(analysis?.sessionId);
+    const entry = slug ? problems.get(slug) : null;
+    if (entry) entry.catAsks += 1;
+  }
+
+  return Array.from(problems.values());
+}
+
+function renderProblemList(container, problems) {
+  if (!container) return;
+  container.innerHTML = "";
+
+  const toggle = document.getElementById("dashboard-problems-toggle");
+  if (problems.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "empty";
+    empty.textContent =
+      dashboardState.bucket === "all"
+        ? "No failed problems yet."
+        : `No problems with ${bucketLabel(dashboardState.bucket).toLowerCase()} in this range.`;
+    container.appendChild(empty);
+    if (toggle) toggle.hidden = true;
+    return;
+  }
+
+  const limit = dashboardState.showAllProblems ? problems.length : 5;
+  const shown = problems.slice(0, limit);
+
+  for (const problem of shown) {
+    const expanded = dashboardState.expandedProblem === problem.slug;
+    const item = document.createElement("div");
+    item.className = `problem-item${expanded ? " open" : ""}`;
+
+    const toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.className = "problem-toggle";
+    toggleBtn.setAttribute("aria-expanded", expanded ? "true" : "false");
+    toggleBtn.title = expanded ? "Hide problem details" : "Show problem details";
+
+    const title = document.createElement("span");
+    title.className = "problem-title";
+    title.textContent = problem.title || problem.slug;
+    const meta = document.createElement("span");
+    meta.className = "problem-meta";
+    meta.textContent = `${problem.failing} failing`;
+    const caret = document.createElement("span");
+    caret.className = "problem-caret";
+    caret.setAttribute("aria-hidden", "true");
+    toggleBtn.append(title, meta, caret);
+    toggleBtn.addEventListener("click", () => {
+      dashboardState.expandedProblem = expanded ? null : problem.slug;
+      renderDashboardView();
+    });
+    item.appendChild(toggleBtn);
+
+    if (expanded) {
+      const detail = document.createElement("div");
+      detail.className = "problem-detail";
+      const grid = document.createElement("div");
+      grid.className = "detail-grid";
+
+      const addDetail = (label, value) => {
+        const block = document.createElement("div");
+        block.className = "detail-item";
+        const labelEl = document.createElement("span");
+        labelEl.className = "detail-label";
+        labelEl.textContent = label;
+        const valueEl = document.createElement("span");
+        valueEl.className = "detail-value";
+        valueEl.textContent = value;
+        block.append(labelEl, valueEl);
+        grid.appendChild(block);
+      };
+
+      addDetail(
+        "Sessions",
+        `${problem.total} total · ${problem.solved} solved · ${problem.failing} failing`
+      );
+      addDetail("Failed runs", String(problem.failedRuns));
+      addDetail(
+        "Asked the cat",
+        `${problem.catAsks} time${problem.catAsks === 1 ? "" : "s"}`
+      );
+      addDetail("Last activity", formatDashboardDate(problem.lastAt));
+
+      const verdictText = Object.entries(problem.verdicts)
+        .sort((a, b) => b[1] - a[1])
+        .map(([label, count]) => `${PLAIN_VERDICT_LABELS[label] || label} ×${count}`)
+        .join(", ");
+      addDetail("Verdicts", verdictText || "None recorded");
+
+      detail.appendChild(grid);
+      item.appendChild(detail);
+    }
+    container.appendChild(item);
+  }
+
+  if (toggle) {
+    toggle.hidden = problems.length <= 5;
+    toggle.textContent = dashboardState.showAllProblems
+      ? "Show top 5 problems"
+      : `Show all ${problems.length} problems`;
+  }
 }
 
 function buildDashboardTips(stats, buckets, failingTotal) {
@@ -502,25 +668,28 @@ function buildDashboardTips(stats, buckets, failingTotal) {
   return tips.slice(0, 4);
 }
 
-function renderDashboard(sessionsData, analyses, stats) {
+function renderDashboardView() {
   if (typeof LC_BISECT_STATS === "undefined") return;
 
-  const sessions = LC_BISECT_STATS.flattenSessions(sessionsData);
+  const filtered = filterDashboardRange(
+    dashboardRaw.sessionsData,
+    dashboardRaw.analyses,
+    dashboardState.range
+  );
+  const stats = LC_BISECT_STATS.computeStats(filtered.sessionsData, filtered.analyses);
+  const sessions = listDashboardSessions(filtered.sessionsData);
+
   const titleBySlug = {};
   for (const session of sessions) {
-    if (session?.problemSlug && session?.problemTitle && !titleBySlug[session.problemSlug]) {
+    if (session.problemSlug && session.problemTitle && !titleBySlug[session.problemSlug]) {
       titleBySlug[session.problemSlug] = session.problemTitle;
     }
   }
-  const displayName = (slug) => titleBySlug[slug] || slug;
 
   const buckets = { one: 0, mid: 0, many: 0 };
   for (const session of sessions) {
-    const failedRuns = countFailingVerdicts(session);
-    if (failedRuns === 0) continue;
-    if (failedRuns === 1) buckets.one += 1;
-    else if (failedRuns <= 5) buckets.mid += 1;
-    else buckets.many += 1;
+    const key = failingBucketKey(countFailingVerdicts(session));
+    if (key) buckets[key] += 1;
   }
   const failingTotal = buckets.one + buckets.mid + buckets.many;
 
@@ -529,7 +698,6 @@ function renderDashboard(sessionsData, analyses, stats) {
     if (el) el.textContent = String(value);
   };
 
-  setText("globe-count", stats.totalSessions);
   setText("dash-sessions", stats.totalSessions);
   setText(
     "dash-problems-sub",
@@ -544,24 +712,11 @@ function renderDashboard(sessionsData, analyses, stats) {
   );
   setText("dash-cat", stats.analyses.total);
 
-  const globe = document.getElementById("globe-canvas");
-  if (globe) {
-    globe.setAttribute(
-      "aria-label",
-      `Globe showing ${stats.totalSessions} session${stats.totalSessions === 1 ? "" : "s"} tracked on this device`
-    );
-    drawGlobe(globe, sessions);
-  }
-
-  renderBarList(
+  renderErrorBuckets(
     document.getElementById("error-buckets"),
-    [
-      { label: "Just 1 error", count: buckets.one, tone: "" },
-      { label: "2–5 errors", count: buckets.mid, tone: "warn" },
-      { label: "6+ errors", count: buckets.many, tone: "danger" },
-    ],
-    "No failing sessions yet. After a failed run, the error count will appear here.",
-    failingTotal
+    buckets,
+    failingTotal,
+    dashboardState.bucket
   );
 
   const topMistakes = stats.analyses.topMistakes || [];
@@ -575,28 +730,68 @@ function renderDashboard(sessionsData, analyses, stats) {
     "No cat explanations saved yet. Ask the cat after a failed run to see your mistake patterns."
   );
 
-  const verdictRows = Object.entries(stats.verdictCounts || {})
+  const bucketedSessions =
+    dashboardState.bucket === "all"
+      ? sessions
+      : sessions.filter(
+          (session) =>
+            failingBucketKey(countFailingVerdicts(session)) === dashboardState.bucket
+        );
+
+  const verdictCounts = {};
+  for (const session of bucketedSessions) {
+    const verdicts = Array.isArray(session.verdicts) ? session.verdicts : [];
+    for (const verdict of verdicts) {
+      if (verdict && typeof verdict.verdict === "string") {
+        verdictCounts[verdict.verdict] = (verdictCounts[verdict.verdict] || 0) + 1;
+      }
+    }
+  }
+  const verdictRows = Object.entries(verdictCounts)
     .sort((a, b) => b[1] - a[1])
     .map(([label, count]) => ({
       label: PLAIN_VERDICT_LABELS[label] || label,
       count,
       tone: label === "Accepted" ? "" : "danger",
+      title: `${PLAIN_VERDICT_LABELS[label] || label}: ${count} recorded`,
     }));
+  const verdictCaption = document.getElementById("verdict-caption");
+  if (verdictCaption) {
+    verdictCaption.textContent =
+      dashboardState.bucket === "all"
+        ? "Every Run and Submit verdict in this view."
+        : `Verdicts from failing sessions with ${bucketLabel(dashboardState.bucket).toLowerCase()}.`;
+  }
   renderBarList(
     document.getElementById("dashboard-verdicts"),
     verdictRows,
-    "No verdicts recorded yet. Run or submit a solution on LeetCode to get started."
+    dashboardState.bucket === "all"
+      ? "No verdicts recorded yet. Run or submit a solution on LeetCode to get started."
+      : `No verdicts recorded for ${bucketLabel(dashboardState.bucket).toLowerCase()} in this range.`
   );
 
-  renderBarList(
-    document.getElementById("dashboard-problems"),
-    (stats.mostFailedProblems || []).map((entry) => ({
-      label: displayName(entry.problemSlug),
-      count: entry.failingSessions,
-      tone: "warn",
-    })),
-    "No failed problems yet."
-  );
+  const problems = collectProblemStats(bucketedSessions, filtered.analyses)
+    .filter((problem) => problem.failing > 0)
+    .map((problem) => ({
+      ...problem,
+      title: problem.title || titleBySlug[problem.slug] || problem.slug,
+    }))
+    .sort(
+      (a, b) =>
+        b.failing - a.failing ||
+        b.failedRuns - a.failedRuns ||
+        b.total - a.total ||
+        a.slug.localeCompare(b.slug)
+    );
+
+  const problemsCaption = document.getElementById("problems-caption");
+  if (problemsCaption) {
+    problemsCaption.textContent =
+      dashboardState.bucket === "all"
+        ? "Problems with the most failing sessions. Click a problem for details."
+        : `Problems with ${bucketLabel(dashboardState.bucket).toLowerCase()} in this range. Click a problem for details.`;
+  }
+  renderProblemList(document.getElementById("dashboard-problems"), problems);
 
   const tipsEl = document.getElementById("dashboard-tips");
   if (tipsEl) {
@@ -607,6 +802,14 @@ function renderDashboard(sessionsData, analyses, stats) {
       tipsEl.appendChild(item);
     }
   }
+}
+
+function renderDashboard(sessionsData, analyses) {
+  dashboardRaw = {
+    sessionsData: sessionsData || {},
+    analyses: Array.isArray(analyses) ? analyses : [],
+  };
+  renderDashboardView();
 }
 
 // ====================================================================
@@ -882,6 +1085,35 @@ eraseBtn.addEventListener("click", async () => {
 function refreshAll() {
   renderAnalytics().catch((err) => {
     analyticsEl.textContent = `Analytics failed: ${err.message}`;
+  });
+}
+
+const rangeChips = Array.from(document.querySelectorAll(".chip[data-range]"));
+
+function syncRangeChips() {
+  for (const chip of rangeChips) {
+    chip.setAttribute(
+      "aria-pressed",
+      chip.dataset.range === dashboardState.range ? "true" : "false"
+    );
+  }
+}
+
+for (const chip of rangeChips) {
+  chip.addEventListener("click", () => {
+    dashboardState.range = chip.dataset.range;
+    dashboardState.bucket = "all";
+    dashboardState.showAllProblems = false;
+    syncRangeChips();
+    renderDashboardView();
+  });
+}
+
+const problemsToggleBtn = document.getElementById("dashboard-problems-toggle");
+if (problemsToggleBtn) {
+  problemsToggleBtn.addEventListener("click", () => {
+    dashboardState.showAllProblems = !dashboardState.showAllProblems;
+    renderDashboardView();
   });
 }
 

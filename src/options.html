@@ -156,49 +156,44 @@
     .section-gap { margin-top: 18px; }
 
     /* Dashboard */
-    .dash-top {
-      display: grid;
-      grid-template-columns: minmax(220px, 280px) 1fr;
-      gap: 18px;
-      align-items: stretch;
-    }
-    @media (max-width: 680px) {
-      .dash-top { grid-template-columns: 1fr; }
-    }
-    .globe-card { display: flex; flex-direction: column; align-items: center; justify-content: center; }
-    .globe-stage { position: relative; width: 220px; height: 220px; }
-    #globe-canvas { display: block; width: 220px; height: 220px; }
-    .globe-overlay {
-      position: absolute;
-      inset: 0;
+    .dash-head {
       display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      pointer-events: none;
-      text-align: center;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
     }
-    .globe-overlay strong {
-      font-size: 2.25rem;
-      line-height: 1;
-      font-weight: 700;
-      color: var(--text);
-      font-variant-numeric: tabular-nums;
-    }
-    .globe-overlay span {
-      margin-top: 6px;
-      font-size: 0.72rem;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
+    .dash-head h2 { margin: 0 0 4px; }
+    .dash-head .note { margin: 0; }
+
+    .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+    .chip {
+      padding: 7px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--line-strong);
+      background: var(--surface-2);
       color: var(--muted);
+      font-size: 0.82rem;
+      font-weight: 600;
     }
-    .globe-caption { margin: 12px 0 0; text-align: center; max-width: 250px; }
+    .chip:hover { color: var(--text); border-color: #3a5064; }
+    .chip[aria-pressed="true"] {
+      background: var(--accent-soft);
+      border-color: rgba(0, 212, 170, 0.45);
+      color: var(--accent);
+    }
 
     .stat-grid {
       display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 12px;
-      align-content: stretch;
+    }
+    @media (max-width: 760px) {
+      .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 420px) {
+      .stat-grid { grid-template-columns: 1fr; }
     }
     .stat {
       background: var(--surface-2);
@@ -208,7 +203,7 @@
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      min-height: 92px;
+      min-height: 104px;
     }
     .stat-label {
       font-size: 0.72rem;
@@ -257,24 +252,99 @@
       color: var(--text);
     }
 
-    .globe-legend {
-      display: flex;
-      gap: 14px;
-      justify-content: center;
-      margin-top: 10px;
-      font-size: 0.76rem;
-      color: var(--muted);
+    .bucket-row {
+      display: block;
+      width: 100%;
+      margin: 8px 0;
+      padding: 10px 12px;
+      text-align: left;
+      color: inherit;
+      background: var(--surface-2);
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      font: inherit;
+      transition: border-color 0.15s, background 0.15s, transform 0.15s;
     }
-    .legend-dot {
-      display: inline-block;
+    .bucket-row:hover { background: #12202b; border-color: #3a5064; }
+    .bucket-row:active { transform: scale(0.995); }
+    .bucket-row[aria-pressed="true"] {
+      border-color: var(--accent);
+      background: rgba(0, 212, 170, 0.07);
+      box-shadow: inset 0 0 0 1px rgba(0, 212, 170, 0.28);
+    }
+    .bucket-row .bar-head { margin-bottom: 7px; }
+    .bucket-row .bar-track { height: 7px; }
+    .bucket-hint { margin: 4px 0 10px; }
+
+    .problem-item {
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: var(--surface-2);
+      margin: 8px 0;
+      overflow: hidden;
+      transition: border-color 0.15s;
+    }
+    .problem-item.open { border-color: rgba(0, 212, 170, 0.4); }
+    .problem-toggle {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      padding: 11px 12px;
+      margin: 0;
+      border: none;
+      border-radius: 0;
+      background: transparent;
+      font: inherit;
+      text-align: left;
+      color: var(--text);
+    }
+    .problem-toggle:hover { background: rgba(255, 255, 255, 0.035); border: none; }
+    .problem-toggle:active { background: rgba(255, 255, 255, 0.06); }
+    .problem-title { flex: 1 1 auto; font-weight: 600; font-size: 0.92rem; overflow-wrap: anywhere; }
+    .problem-meta { flex: 0 0 auto; color: var(--warning); font-size: 0.82rem; font-weight: 600; white-space: nowrap; }
+    .problem-caret {
+      flex: 0 0 auto;
       width: 8px;
       height: 8px;
-      border-radius: 50%;
-      margin-right: 5px;
-      vertical-align: 1px;
+      border-right: 2px solid var(--muted);
+      border-bottom: 2px solid var(--muted);
+      transform: rotate(45deg);
+      transition: transform 0.18s, border-color 0.18s;
+      margin-left: 2px;
     }
-    .legend-dot.solved { background: var(--accent); }
-    .legend-dot.failing { background: var(--warning); }
+    .problem-item.open .problem-caret { transform: rotate(-135deg); border-color: var(--accent); }
+    .problem-detail {
+      padding: 2px 12px 12px;
+      border-top: 1px solid var(--line);
+      background: rgba(0, 0, 0, 0.14);
+    }
+    .detail-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px 14px;
+      margin: 10px 0 0;
+    }
+    .detail-item { display: flex; flex-direction: column; gap: 1px; }
+    .detail-label {
+      font-size: 0.68rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .detail-value { font-size: 0.88rem; color: var(--text); overflow-wrap: anywhere; }
+    .link-btn {
+      margin-top: 10px;
+      padding: 0;
+      border: none;
+      background: transparent;
+      color: var(--accent);
+      font-size: 0.84rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .link-btn:hover { background: transparent; text-decoration: underline; }
 
     .footer-note {
       margin-top: 20px;
@@ -350,25 +420,22 @@
     </section>
 
     <section class="panel" id="panel-dashboard" role="tabpanel" aria-labelledby="tab-dashboard" hidden>
-      <div class="card dash-top">
-        <div class="globe-card">
-          <div class="globe-stage">
-            <canvas id="globe-canvas" width="220" height="220" role="img" aria-label="Globe showing sessions tracked on this device"></canvas>
-            <div class="globe-overlay" aria-hidden="true">
-              <strong id="globe-count">0</strong>
-              <span>sessions</span>
-            </div>
+      <div class="card">
+        <div class="dash-head">
+          <div>
+            <h2>Dashboard</h2>
+            <p class="note">Your practice patterns from local session history.</p>
           </div>
-          <div class="globe-legend" aria-hidden="true">
-            <span><span class="legend-dot solved"></span>Solved</span>
-            <span><span class="legend-dot failing"></span>Failing</span>
+          <div class="chips" role="group" aria-label="Time range">
+            <button class="chip" type="button" data-range="all" aria-pressed="true">All time</button>
+            <button class="chip" type="button" data-range="7d" aria-pressed="false">Last 7 days</button>
+            <button class="chip" type="button" data-range="30d" aria-pressed="false">Last 30 days</button>
           </div>
-          <p class="note globe-caption">Sessions tracked on this device. No account, no server.</p>
         </div>
 
         <div class="stat-grid">
           <div class="stat">
-            <span class="stat-label">Sessions tracked</span>
+            <span class="stat-label">Sessions</span>
             <span class="stat-value" id="dash-sessions">0</span>
             <span class="stat-sub" id="dash-problems-sub">0 problems practiced</span>
           </div>
@@ -380,12 +447,12 @@
           <div class="stat">
             <span class="stat-label">Failing sessions</span>
             <span class="stat-value warn" id="dash-failing">0</span>
-            <span class="stat-sub" id="dash-failing-sub">0 failed runs on average</span>
+            <span class="stat-sub" id="dash-failing-sub">0 snapshots per failing session</span>
           </div>
           <div class="stat">
             <span class="stat-label">Asked the cat</span>
             <span class="stat-value" id="dash-cat">0</span>
-            <span class="stat-sub">cat explanations saved</span>
+            <span class="stat-sub" id="dash-cat-sub">cat explanations saved</span>
           </div>
         </div>
       </div>
@@ -394,6 +461,7 @@
         <div class="card">
           <h3>How many errors before it clicked?</h3>
           <p class="note">Failing sessions grouped by how many failed Run/Submit verdicts they had.</p>
+          <p class="note bucket-hint">Click a group to filter the problems and verdicts below.</p>
           <div id="error-buckets"></div>
         </div>
 
@@ -405,14 +473,15 @@
 
         <div class="card">
           <h3>Verdict breakdown</h3>
-          <p class="note">Every Run and Submit verdict recorded on this device.</p>
+          <p class="note" id="verdict-caption">Every Run and Submit verdict in this view.</p>
           <div id="dashboard-verdicts"></div>
         </div>
 
         <div class="card">
           <h3>Questions you fail most</h3>
-          <p class="note">Problems with the most failing sessions.</p>
+          <p class="note" id="problems-caption">Problems with the most failing sessions. Click a problem for details.</p>
           <div id="dashboard-problems"></div>
+          <button class="link-btn" id="dashboard-problems-toggle" type="button" hidden></button>
         </div>
       </div>
 
