@@ -4,6 +4,8 @@ const diffLib = require("../src/diff.js");
 const {
   createSessionRecorder,
   applyVerdictToSession,
+  findResumableSession,
+  isSessionResumable,
   exportSessionJson,
   anonymizeSession,
   anonymizeSessionsForSharing,
@@ -414,5 +416,158 @@ test("applyVerdictToSession rejects late verdicts after Accepted submit", () => 
   assert.equal(
     applyVerdictToSession(session, { verdict: "Runtime Error", source: "run" }),
     null
+  );
+});
+
+test("resumes a stored session when lastCode matches and keeps its snapshots", () => {
+  const clock = createFakeClock();
+  const original = createSessionRecorder({
+    problemSlug: "two-sum",
+    diffLib,
+    now: clock.now,
+    scheduleTimer: clock.scheduleTimer,
+    clearTimer: clock.clearTimer,
+  });
+
+  original.handleCodeUpdate("class Solution { }", "cpp", "init");
+  original.handleCodeUpdate("class Solution { int a; }", "cpp", "change");
+  clock.advanceBy(2000);
+  original.handleCodeUpdate("class Solution { int answer; }", "cpp", "change");
+  clock.advanceBy(2000);
+
+  const stored = original.endSession("leave");
+  assert.equal(stored.snapshots.length, 2);
+  assert.equal(typeof stored.lastCode, "string");
+
+  const resumed = createSessionRecorder({
+    problemSlug: "two-sum",
+    diffLib,
+    resumeSession: stored,
+    now: clock.now,
+    scheduleTimer: clock.scheduleTimer,
+    clearTimer: clock.clearTimer,
+  });
+
+  const restored = resumed.getSession();
+  assert.equal(restored.id, stored.id);
+  assert.equal(restored.startedAt, stored.startedAt);
+  assert.equal(restored.initialCode, stored.initialCode);
+  assert.equal(restored.lastCode, stored.lastCode);
+  assert.equal(restored.snapshots.length, 2);
+  assert.deepEqual(
+    restored.snapshots.map((s) => s.index),
+    [0, 1]
+  );
+  assert.equal(restored.endedAt, null);
+  assert.equal(restored.endReason, null);
+
+  // The reload's initial CODE_STATE replays the same buffer; it must not create
+  // a duplicate baseline/diff or renumber the preserved timeline.
+  resumed.handleCodeUpdate(stored.lastCode, "cpp", "session-init");
+  clock.advanceBy(5000);
+  assert.equal(resumed.getSession().snapshots.length, 2);
+
+  // New edits continue the same snapshot indices.
+  resumed.handleCodeUpdate(`${stored.lastCode}\n// one more edit`, "cpp", "change");
+  clock.advanceBy(2000);
+  const afterEdit = resumed.getSession();
+  assert.equal(afterEdit.snapshots.length, 3);
+  assert.equal(afterEdit.snapshots[2].index, 2);
+});
+
+test("findResumableSession matches normalized lastCode and skips accepted sessions", () => {
+  const base = {
+    id: "sess_match",
+    problemSlug: "two-sum",
+    startedAt: 100,
+    lastCode: "const answer = 42;",
+    initialCode: "",
+    snapshots: [{ index: 0, diff: "+answer" }],
+    verdicts: [],
+  };
+
+  assert.equal(
+    findResumableSession([base], {
+      slug: "two-sum",
+      editorCode: "const answer = 42;",
+    }).id,
+    "sess_match"
+  );
+  assert.equal(
+    findResumableSession([base], {
+      slug: "two-sum",
+      editorCode: "const answer = 43;",
+    }),
+    null
+  );
+  assert.equal(
+    findResumableSession([base], {
+      slug: "other-slug",
+      editorCode: base.lastCode,
+    }),
+    null
+  );
+
+  // CRLF/LF differences are line-ending normalization, not a different edit.
+  const windowsSession = { ...base, id: "sess_crlf", lastCode: "a\r\nb" };
+  assert.equal(
+    findResumableSession([windowsSession], {
+      slug: "two-sum",
+      editorCode: "a\nb",
+    }).id,
+    "sess_crlf"
+  );
+
+  const acceptedByReason = { ...base, id: "sess_accepted_reason", endReason: "accepted" };
+  const acceptedByVerdict = {
+    ...base,
+    id: "sess_accepted_verdict",
+    verdicts: [{ verdict: "Accepted", source: "submit", snapshotIndex: 0 }],
+  };
+  assert.equal(
+    findResumableSession([acceptedByReason, acceptedByVerdict], {
+      slug: "two-sum",
+      editorCode: base.lastCode,
+    }),
+    null
+  );
+});
+
+test("erase marker and explicit erasedAt prevent erased sessions from resuming", () => {
+  const oldSession = {
+    id: "sess_before_erase",
+    problemSlug: "two-sum",
+    startedAt: 1000,
+    endedAt: 1500,
+    lastCode: "same current code",
+    initialCode: "",
+    snapshots: [{ index: 0, diff: "+old" }],
+    verdicts: [],
+  };
+  const options = { slug: "two-sum", editorCode: "same current code" };
+
+  assert.equal(
+    findResumableSession([oldSession], { ...options, erasedAt: 2000 }),
+    null,
+    "sessions started before the erase marker cannot resume"
+  );
+  assert.equal(
+    isSessionResumable({ ...oldSession, erasedAt: 1800 }, options),
+    false,
+    "an explicit erasedAt marker on the session also blocks resume"
+  );
+
+  const newSession = {
+    ...oldSession,
+    id: "sess_after_erase",
+    startedAt: 3000,
+    endedAt: null,
+  };
+  assert.equal(
+    findResumableSession([oldSession, newSession], {
+      ...options,
+      erasedAt: 2000,
+    }).id,
+    "sess_after_erase"
   );
 });

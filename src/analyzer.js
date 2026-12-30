@@ -8,6 +8,7 @@ var LC_BISECT_ANALYZER = (() => {
   const DEFAULT_MAX_SNAPSHOTS = 25;
   const DEFAULT_MAX_STATEMENT_CHARS = 1500;
   const DEFAULT_MAX_INITIAL_CODE_CHARS = 4000;
+  const DEFAULT_MAX_CURRENT_CODE_CHARS = 8000;
   const DEFAULT_MAX_DIFF_CHARS = 2000;
   const DEFAULT_MAX_SUMMARY_CHARS = 240;
   const DEFAULT_MAX_TIMELINE_CHARS = 32000;
@@ -65,6 +66,27 @@ var LC_BISECT_ANALYZER = (() => {
     '  "first_bad_snapshot_index": <integer snapshot index from the timeline, or -1 when no further distinct issue exists>,',
     '  "why_it_is_wrong": "<concise explanation of what the edit did to time/space complexity and why the input times out or runs slowly>",',
     '  "what_to_do_instead": "<specific algorithmic fix to restore the needed complexity>",',
+    '  "confidence": <number between 0.0 and 1.0>,',
+    '  "optimal_complexity": "<one short line: the known optimal time/space complexity and technique>"',
+    "}",
+  ].join("\n");
+
+  // Used when no usable edit timeline exists (fresh install, reload before any
+  // edit was recorded, or all recorded diffs are empty). The model diagnoses the
+  // current buffer directly and must not invent or refer to an edit number.
+  const PREDATES_RECORDING_PREFIX = [
+    "You are diagnosing a failing LeetCode submission when no recorded edit timeline is available.",
+    "The bug predates edit recording: it was already present in the current code before any edit snapshot was captured.",
+    "Analyze the CURRENT CODE directly against the failing verdict and failing test case.",
+    "Do not claim that a particular edit introduced the bug, and do not mention, number, or invent any edit snapshot.",
+    "Keep explanations short, concrete, and tied to the failing case. Do not narrate your reasoning process.",
+    "",
+    "## Output Format",
+    "Return ONLY a strict JSON object matching this exact shape (no markdown, no commentary):",
+    "{",
+    '  "first_bad_snapshot_index": -1,',
+    '  "why_it_is_wrong": "<concise explanation of the bug in the current code and how it causes the failure; do not mention edit snapshots>",',
+    '  "what_to_do_instead": "<specific fix or reasoning change to apply to the current code>",',
     '  "confidence": <number between 0.0 and 1.0>,',
     '  "optimal_complexity": "<one short line: the known optimal time/space complexity and technique>"',
     "}",
@@ -129,6 +151,7 @@ var LC_BISECT_ANALYZER = (() => {
     if (!verdict) return "No failing verdict recorded.";
     const fc = verdict.failingCase || {};
     const maxFieldChars = options.maxFieldChars ?? DEFAULT_MAX_FAILING_FIELD_CHARS;
+    const includeSnapshotIndex = options.includeSnapshotIndex !== false;
     const field = (value) => truncateText(value, maxFieldChars);
     const lines = [
       `Verdict: ${verdict.verdict} (source: ${verdict.source || "unknown"})`,
@@ -136,7 +159,11 @@ var LC_BISECT_ANALYZER = (() => {
     if (verdict.totalCorrect != null && verdict.totalTestcases != null) {
       lines.push(`Testcases passed: ${verdict.totalCorrect}/${verdict.totalTestcases}`);
     }
-    if (verdict.snapshotIndex !== null && verdict.snapshotIndex !== undefined) {
+    if (
+      includeSnapshotIndex &&
+      verdict.snapshotIndex !== null &&
+      verdict.snapshotIndex !== undefined
+    ) {
       lines.push(`Submitted at snapshot index: ${verdict.snapshotIndex}`);
     }
     if (verdict.runtime) lines.push(`Runtime: ${verdict.runtime}`);
@@ -180,6 +207,8 @@ var LC_BISECT_ANALYZER = (() => {
     maxSummaryChars = DEFAULT_MAX_SUMMARY_CHARS,
     maxTimelineChars = DEFAULT_MAX_TIMELINE_CHARS,
     maxFailingFieldChars = DEFAULT_MAX_FAILING_FIELD_CHARS,
+    maxCurrentCodeChars = DEFAULT_MAX_CURRENT_CODE_CHARS,
+    currentCode = null,
     excludeBugs = [],
   }) {
     // Entries: { index, why } (a bare integer is accepted, with no description).
@@ -233,6 +262,41 @@ var LC_BISECT_ANALYZER = (() => {
 
     // Use the original selectMeaningfulSnapshots for validIndices so tests pass.
     const selectedSnapshots = selectMeaningfulSnapshots(allMeaningful, maxSnapshots);
+
+    // No usable edit timeline: diagnose the current buffer directly. This is the
+    // reload/erase case where the failure predates any recorded edit. Returning
+    // here also guarantees the prompt contains no snapshot headers or indices.
+    if (selectedSnapshots.length === 0) {
+      const resolvedCurrentCode =
+        typeof currentCode === "string" && currentCode.length > 0
+          ? currentCode
+          : typeof session?.lastCode === "string" && session.lastCode.length > 0
+            ? session.lastCode
+            : initialCode;
+      const currentCodeText = truncateText(
+        typeof resolvedCurrentCode === "string" ? resolvedCurrentCode : "",
+        maxCurrentCodeChars
+      );
+      const promptText = [
+        PREDATES_RECORDING_PREFIX,
+        "",
+        `## Problem: ${title || session?.problemSlug || "Unknown"}`,
+        trimmedStatement || "(Problem statement unavailable.)",
+        "",
+        `## Current Code (${session?.language || "unknown"})`,
+        "```",
+        currentCodeText,
+        "```",
+        "",
+        mode === "complexity" ? "## Target Submission" : "## Failing Submission / Run",
+        formatFailingVerdict(failingVerdict, {
+          maxFieldChars: maxFailingFieldChars,
+          includeSnapshotIndex: false,
+        }),
+      ].join("\n");
+
+      return { promptText, validIndices: [], predatesRecording: true };
+    }
 
     let middleSummaryCount = 0;
     let truncatedAny = false;
@@ -333,6 +397,7 @@ var LC_BISECT_ANALYZER = (() => {
     return {
       promptText,
       validIndices: selectedSnapshots.map((s) => s.index),
+      predatesRecording: false,
     };
   }
 
@@ -455,6 +520,31 @@ var LC_BISECT_ANALYZER = (() => {
     };
   }
 
+  // Analysis record for a failure with no edit timeline. Both snapshot fields
+  // are explicitly null so UI/stats can never display or count a snapshot index.
+  function buildPredatesAnalysisRecord({
+    session = null,
+    verdict = null,
+    result,
+    mode = "correctness",
+    timestamp = Date.now(),
+  } = {}) {
+    return {
+      sessionId: session?.id ?? null,
+      problemSlug: session?.problemSlug ?? null,
+      verdictSnapshotIndex: null,
+      firstBadSnapshotIndex: null,
+      predatesRecording: true,
+      verdict: verdict?.verdict ?? null,
+      mode,
+      why: result?.why_it_is_wrong ?? "",
+      what: result?.what_to_do_instead ?? "",
+      optimalComplexity: result?.optimal_complexity || "",
+      confidence: typeof result?.confidence === "number" ? result.confidence : null,
+      timestamp,
+    };
+  }
+
   const api = {
     DEFAULT_MODEL,
     PRESET_MODELS,
@@ -465,10 +555,12 @@ var LC_BISECT_ANALYZER = (() => {
     DEFAULT_MAX_SUMMARY_CHARS,
     DEFAULT_MAX_TIMELINE_CHARS,
     DEFAULT_MAX_FAILING_FIELD_CHARS,
+    DEFAULT_MAX_CURRENT_CODE_CHARS,
     MAX_OUTPUT_TOKENS,
     RESPONSE_JSON_SCHEMA,
     CORRECTNESS_PREFIX,
     COMPLEXITY_PREFIX,
+    PREDATES_RECORDING_PREFIX,
     meaningfulSnapshots,
     selectMeaningfulSnapshots,
     compressDiff,
@@ -479,6 +571,7 @@ var LC_BISECT_ANALYZER = (() => {
     isTransientGeminiFailure,
     getModelAttemptOrder,
     buildAnalysisPrompt,
+    buildPredatesAnalysisRecord,
     buildGeminiRequestBody,
     parseAndValidateAnalysis,
   };

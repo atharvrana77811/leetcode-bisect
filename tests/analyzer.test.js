@@ -7,6 +7,7 @@ const {
   formatFailingVerdict,
   choosePromptMode,
   buildAnalysisPrompt,
+  buildPredatesAnalysisRecord,
   buildGeminiRequestBody,
   parseAndValidateAnalysis,
   isTransientGeminiFailure,
@@ -367,4 +368,76 @@ test("parseAndValidateAnalysis rejects malformed JSON, out-of-range index, and b
     ).ok,
     false
   );
+});
+
+test("empty timeline analyzes current code against the failing case as predating recording", () => {
+  const currentCode =
+    "function twoSum(nums, target) {\n  return [];\n}\n";
+  const session = {
+    id: "sess_reloaded",
+    problemSlug: "two-sum",
+    language: "javascript",
+    initialCode: "function twoSum(nums, target) {}",
+    lastCode: currentCode,
+    snapshots: [],
+    verdicts: [],
+  };
+  const failingVerdict = {
+    verdict: "Wrong Answer",
+    source: "run",
+    snapshotIndex: null,
+    failingCase: {
+      input: "[2,7,11,15]\n9",
+      expectedOutput: "[0,1]",
+      actualOutput: "[]",
+      error: null,
+    },
+  };
+
+  const prompt = buildAnalysisPrompt({
+    title: "1. Two Sum",
+    statement: "Return indices of the two numbers such that they add up to target.",
+    session,
+    currentCode,
+    failingVerdict,
+  });
+
+  assert.deepEqual(prompt.validIndices, []);
+  assert.equal(prompt.predatesRecording, true);
+  assert.match(prompt.promptText, /bug predates edit recording/i);
+  assert.match(prompt.promptText, /## Current Code/);
+  assert.match(prompt.promptText, /return \[\]/);
+  assert.match(prompt.promptText, /Failing input:\n\[2,7,11,15\]\n9/);
+  assert.match(prompt.promptText, /Expected output:\n\[0,1\]/);
+  assert.match(prompt.promptText, /Actual output:\n\[\]/);
+  assert.doesNotMatch(prompt.promptText, /## Edit Timeline/);
+  assert.doesNotMatch(prompt.promptText, /Snapshot #\d/);
+  assert.doesNotMatch(prompt.promptText, /Submitted at snapshot index/);
+
+  const parsed = parseAndValidateAnalysis(
+    JSON.stringify({
+      first_bad_snapshot_index: -1,
+      why_it_is_wrong: "The current function always returns an empty array.",
+      what_to_do_instead: "Use a hash map to find the complement.",
+      confidence: 0.91,
+      optimal_complexity: "O(n) time, O(n) space",
+    }),
+    prompt.validIndices
+  );
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.result.first_bad_snapshot_index, -1);
+
+  const record = buildPredatesAnalysisRecord({
+    session,
+    verdict: failingVerdict,
+    result: parsed.result,
+    timestamp: 1234,
+  });
+  assert.equal(record.predatesRecording, true);
+  assert.equal(record.firstBadSnapshotIndex, null);
+  assert.equal(record.verdictSnapshotIndex, null);
+  assert.equal(record.sessionId, "sess_reloaded");
+  assert.equal(record.problemSlug, "two-sum");
+  assert.equal(record.timestamp, 1234);
+  assert.match(record.why, /empty array/);
 });

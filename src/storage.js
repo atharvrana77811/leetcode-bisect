@@ -34,11 +34,15 @@ var LC_BISECT_STORAGE = (() => {
   // start of "Erase all my data". Any write originating from a session/analysis
   // that started before the marker is rejected, so a tab that missed the
   // broadcast (asleep/frozen/loading) cannot resurrect erased data.
-  async function readEraseMarker(storageArea, options = {}) {
+  async function readEraseMarker(storageArea = null, options = {}) {
     if (options.ignoreEraseMarker) return 0;
-    if (!storageArea || typeof storageArea.get !== "function") return 0;
+    const area =
+      storageArea && typeof storageArea.get === "function"
+        ? storageArea
+        : localStorageArea(options);
+    if (!area || typeof area.get !== "function") return 0;
     try {
-      const result = await storageArea.get(ERASE_MARKER_KEY);
+      const result = await area.get(ERASE_MARKER_KEY);
       const value = Number(result?.[ERASE_MARKER_KEY]);
       return Number.isFinite(value) && value > 0 ? value : 0;
     } catch {

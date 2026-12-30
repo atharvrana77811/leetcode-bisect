@@ -14,10 +14,12 @@ const {
   clearCachedSession,
   writeBatch,
   updateSession,
+  readEraseMarker,
   whenIdle,
   ERASE_MARKER_KEY,
   ANALYSES_KEY,
 } = require("../src/storage.js");
+const { findResumableSession } = require("../src/session.js");
 
 function createMockStorageArea() {
   const store = new Map();
@@ -34,6 +36,11 @@ function createMockStorageArea() {
     async set(obj) {
       for (const [k, v] of Object.entries(obj)) {
         store.set(k, structuredClone(v));
+      }
+    },
+    async remove(keys) {
+      for (const key of [].concat(keys || [])) {
+        store.delete(key);
       }
     },
   };
@@ -287,4 +294,72 @@ test("whenIdle waits for an in-flight storage write to settle", async () => {
   assert.equal(idle, true);
   const sessions = await getProblemSessions("two-sum", { storageArea });
   assert.equal(sessions.length, 1);
+});
+
+test("erase-all deletion and marker ensure erased sessions never resume", async () => {
+  const storageArea = createMockStorageArea();
+  const erasedSession = {
+    id: "sess_erased",
+    problemSlug: "two-sum",
+    startedAt: 1000,
+    lastCode: "same editor code",
+    initialCode: "",
+    snapshots: [{ index: 0, diff: "+old edit" }],
+    verdicts: [],
+  };
+  await upsertSession(erasedSession, { storageArea });
+
+  const erasedAt = 2000;
+  await storageArea.set({ [ERASE_MARKER_KEY]: erasedAt });
+
+  // Mirrors background.eraseAllData(): remove every per-problem key.
+  const all = await storageArea.get(null);
+  const problemKeys = Object.keys(all).filter((key) =>
+    key.startsWith("lc_bisect_problem:")
+  );
+  await storageArea.remove(problemKeys);
+
+  const afterDelete = await getProblemSessions("two-sum", { storageArea });
+  assert.deepEqual(afterDelete, []);
+  const markerAfterDelete = await readEraseMarker(storageArea);
+  assert.equal(markerAfterDelete, erasedAt);
+  assert.equal(
+    findResumableSession(afterDelete, {
+      slug: "two-sum",
+      editorCode: erasedSession.lastCode,
+      erasedAt: markerAfterDelete,
+    }),
+    null
+  );
+
+  // If deletion partially failed and the old row remains, the marker still blocks it.
+  await storageArea.set({ "lc_bisect_problem:two-sum": [erasedSession] });
+  const leftover = await getProblemSessions("two-sum", { storageArea });
+  assert.equal(leftover.length, 1);
+  assert.equal(
+    findResumableSession(leftover, {
+      slug: "two-sum",
+      editorCode: erasedSession.lastCode,
+      erasedAt: await readEraseMarker(storageArea),
+    }),
+    null
+  );
+
+  // A genuinely new post-erase session with matching code remains resumable.
+  const newSession = {
+    ...erasedSession,
+    id: "sess_new",
+    startedAt: 3000,
+    snapshots: [],
+  };
+  await upsertSession(newSession, { storageArea });
+  const current = await getProblemSessions("two-sum", { storageArea });
+  assert.equal(
+    findResumableSession(current, {
+      slug: "two-sum",
+      editorCode: newSession.lastCode,
+      erasedAt: await readEraseMarker(storageArea),
+    }).id,
+    "sess_new"
+  );
 });

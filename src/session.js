@@ -56,9 +56,67 @@ var LC_BISECT_SESSION = (() => {
       endedAt: session.endedAt,
       endReason: session.endReason,
       initialCode: session.initialCode,
-      snapshots: session.snapshots.map((s) => ({ ...s })),
-      verdicts: session.verdicts.map(cloneVerdict),
+      lastCode: typeof session.lastCode === "string" ? session.lastCode : null,
+      snapshots: Array.isArray(session.snapshots)
+        ? session.snapshots.map((s) => ({ ...s }))
+        : [],
+      verdicts: Array.isArray(session.verdicts)
+        ? session.verdicts.map(cloneVerdict)
+        : [],
     };
+  }
+
+  function normalizeCodeForCompare(code) {
+    if (typeof code !== "string") return null;
+    return code.replace(/\r\n/g, "\n");
+  }
+
+  function hasAcceptedSubmit(session) {
+    if (!session || typeof session !== "object") return false;
+    if (session.endReason === "accepted") return true;
+    const verdicts = Array.isArray(session.verdicts) ? session.verdicts : [];
+    return verdicts.some(
+      (v) => v && v.verdict === "Accepted" && v.source === "submit"
+    );
+  }
+
+  function isErasedSession(session, erasedAt = 0) {
+    if (!session || typeof session !== "object") return true;
+    if (session.erased === true || session.endReason === "erased") return true;
+    const ownMarker = Number(session.erasedAt);
+    if (Number.isFinite(ownMarker) && ownMarker > 0) return true;
+    const marker = Number(erasedAt);
+    if (Number.isFinite(marker) && marker > 0) {
+      const startedAt = Number(session.startedAt);
+      if (!Number.isFinite(startedAt) || startedAt < marker) return true;
+      if (session.endedAt !== null && session.endedAt !== undefined) {
+        const endedAt = Number(session.endedAt);
+        if (Number.isFinite(endedAt) && endedAt < marker) return true;
+      }
+    }
+    return false;
+  }
+
+  function isSessionResumable(session, options = {}) {
+    if (!session || typeof session !== "object") return false;
+    if (typeof session.id !== "string" || !session.id) return false;
+    if (hasAcceptedSubmit(session)) return false;
+    if (isErasedSession(session, options.erasedAt)) return false;
+    if (options.slug && session.problemSlug !== options.slug) return false;
+    const editorCode = normalizeCodeForCompare(options.editorCode);
+    const lastCode = normalizeCodeForCompare(session.lastCode);
+    if (editorCode === null || lastCode === null) return false;
+    return editorCode === lastCode;
+  }
+
+  // Picks the newest stored session whose last observed code still matches the
+  // editor. Accepted and pre-erase sessions are never eligible.
+  function findResumableSession(sessions, options = {}) {
+    const list = Array.isArray(sessions) ? sessions : [];
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      if (isSessionResumable(list[i], options)) return list[i];
+    }
+    return null;
   }
 
   /**
@@ -126,6 +184,7 @@ var LC_BISECT_SESSION = (() => {
       scheduleTimer = (fn, ms) => setTimeout(fn, ms),
       clearTimer = (id) => clearTimeout(id),
       onSessionUpdate = null,
+      resumeSession = null,
     } = options || {};
 
     if (!problemSlug) {
@@ -135,23 +194,56 @@ var LC_BISECT_SESSION = (() => {
       throw new Error("diffLib.computeLineDiff is required");
     }
 
-    const session = {
-      id: makeSessionId(now(), random),
-      problemSlug,
-      problemTitle: normalizeTitle(problemTitle),
-      problemStatement: normalizeStatement(problemStatement),
-      language,
-      startedAt: now(),
-      endedAt: null,
-      endReason: null,
-      initialCode: null,
-      snapshots: [],
-      verdicts: [],
-    };
+    const resumed =
+      resumeSession && typeof resumeSession === "object"
+        ? cloneSession(resumeSession)
+        : null;
+    const session = resumed
+      ? {
+          ...resumed,
+          problemSlug: resumed.problemSlug || problemSlug,
+          problemTitle:
+            normalizeTitle(resumed.problemTitle) ?? normalizeTitle(problemTitle),
+          problemStatement:
+            normalizeStatement(resumed.problemStatement) ??
+            normalizeStatement(problemStatement),
+          language: resumed.language ?? language,
+          startedAt: Number.isFinite(resumed.startedAt) ? resumed.startedAt : now(),
+          endedAt: null,
+          endReason: null,
+          initialCode:
+            typeof resumed.initialCode === "string" ? resumed.initialCode : null,
+          lastCode: typeof resumed.lastCode === "string" ? resumed.lastCode : null,
+          snapshots: Array.isArray(resumed.snapshots)
+            ? resumed.snapshots.map((s) => ({ ...s }))
+            : [],
+          verdicts: Array.isArray(resumed.verdicts)
+            ? resumed.verdicts.map(cloneVerdict)
+            : [],
+        }
+      : {
+          id: makeSessionId(now(), random),
+          problemSlug,
+          problemTitle: normalizeTitle(problemTitle),
+          problemStatement: normalizeStatement(problemStatement),
+          language,
+          startedAt: now(),
+          endedAt: null,
+          endReason: null,
+          initialCode: null,
+          lastCode: null,
+          snapshots: [],
+          verdicts: [],
+        };
 
-    let lastCommittedCode = null;
+    let lastCommittedCode =
+      typeof session.lastCode === "string"
+        ? session.lastCode
+        : typeof session.initialCode === "string"
+          ? session.initialCode
+          : null;
     let pendingCode = null;
-    let pendingLanguage = language;
+    let pendingLanguage = session.language || language;
     let hasPending = false;
     let timerId = null;
 
@@ -173,18 +265,21 @@ var LC_BISECT_SESSION = (() => {
       // First settled buffer becomes the baseline so LeetCode's mount template isn't a diff.
       if (session.initialCode === null) {
         session.initialCode = code;
+        session.lastCode = code;
         session.language = lang;
         lastCommittedCode = code;
         if (onSessionUpdate) onSessionUpdate(cloneSession(session), null, null);
         return null;
       }
 
+      session.lastCode = code;
       if (code === lastCommittedCode) {
         return null;
       }
 
       const diffResult = diffLib.computeLineDiff(lastCommittedCode, code);
       if (!diffResult.changed) {
+        lastCommittedCode = code;
         return null;
       }
 
@@ -213,6 +308,7 @@ var LC_BISECT_SESSION = (() => {
     function handleCodeUpdate(code, nextLanguage, reason) {
       if (session.endedAt !== null) return;
       if (typeof code !== "string") return;
+      session.lastCode = code;
 
       // If Monaco already mounted with non-empty starter code on init/session switch,
       // set the baseline right away.
@@ -227,9 +323,20 @@ var LC_BISECT_SESSION = (() => {
         pendingCode = null;
         pendingLanguage = nextLanguage || session.language;
         session.initialCode = code;
+        session.lastCode = code;
         session.language = nextLanguage || session.language;
         lastCommittedCode = code;
         if (onSessionUpdate) onSessionUpdate(cloneSession(session), null, null);
+        return;
+      }
+
+      // Returning to the already-committed code (or resuming a session on the
+      // same editor buffer) must not schedule a no-op snapshot.
+      if (session.initialCode !== null && code === lastCommittedCode) {
+        cancelTimer();
+        hasPending = false;
+        pendingCode = null;
+        if (nextLanguage) pendingLanguage = nextLanguage;
         return;
       }
 
@@ -391,6 +498,11 @@ var LC_BISECT_SESSION = (() => {
     IMMEDIATE_BASELINE_REASONS,
     createSessionRecorder,
     applyVerdictToSession,
+    normalizeCodeForCompare,
+    hasAcceptedSubmit,
+    isErasedSession,
+    isSessionResumable,
+    findResumableSession,
     exportSessionJson,
     anonymizeSession,
     anonymizeSessionsForSharing,

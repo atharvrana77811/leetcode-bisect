@@ -100,6 +100,11 @@
   let pendingPersist = null;
   let pendingPersistTimer = null;
 
+  // Reload resume state. CODE_STATE events are queued so the first editor code
+  // can wait for the stored-session lookup without dropping later keystrokes.
+  let resumeContext = null;
+  let codeStateChain = Promise.resolve();
+
   function logPersist(saved, snapshot, verdict) {
     if (snapshot) {
       console.log("[leetcode-bisect] snapshot saved", {
@@ -150,6 +155,21 @@
 
   function persistSession(session, snapshot, verdict) {
     if (isSessionBeforeErase(session)) return;
+    // The provisional recorder created at page load must not persist baseline or
+    // context-only updates while resume is still possible. Once it has a committed
+    // snapshot/verdict, it owns the timeline and resume lookup is closed.
+    if (
+      resumeContext &&
+      !resumeContext.settled &&
+      session?.id === resumeContext.provisionalId
+    ) {
+      const hasCommittedTimeline =
+        Boolean(snapshot || verdict) ||
+        (Array.isArray(session?.snapshots) && session.snapshots.length > 0) ||
+        (Array.isArray(session?.verdicts) && session.verdicts.length > 0);
+      if (!hasCommittedTimeline) return;
+      resumeContext.settled = true;
+    }
     if (session && !session.endedAt && typeof STORAGE.cacheActiveSession === "function") {
       STORAGE.cacheActiveSession(session).catch(() => {});
     }
@@ -186,6 +206,55 @@
     }
   }
 
+  function createResumeContext(slug, provisionalId) {
+    const context = {
+      slug,
+      provisionalId,
+      settled: false,
+      resumedId: null,
+      marker: 0,
+      candidates: null,
+      loading: null,
+    };
+    context.loading = (async () => {
+      let marker = 0;
+      try {
+        marker = await STORAGE.readEraseMarker();
+      } catch {
+        marker = 0;
+      }
+      if (marker > erasedAt) erasedAt = marker;
+
+      let sessions = [];
+      try {
+        sessions = await STORAGE.getProblemSessions(slug);
+      } catch {
+        sessions = [];
+      }
+
+      let cached = null;
+      try {
+        cached = await STORAGE.getCachedSession(slug);
+      } catch {
+        cached = null;
+      }
+
+      const candidates = Array.isArray(sessions) ? sessions.slice() : [];
+      if (
+        cached &&
+        typeof cached === "object" &&
+        !candidates.some((session) => session && session.id === cached.id)
+      ) {
+        candidates.push(cached);
+      }
+
+      context.marker = marker;
+      context.candidates = candidates;
+      return candidates;
+    })();
+    return context;
+  }
+
   function startSessionForSlug(slug, language = null) {
     if (!slug) return;
     if (recorder && activeSlug === slug) return;
@@ -201,6 +270,7 @@
       diffLib: DIFF,
       onSessionUpdate: persistSession,
     });
+    resumeContext = createResumeContext(slug, recorder.getSession().id);
 
     console.log("[leetcode-bisect] session started", {
       problemSlug: slug,
@@ -211,6 +281,112 @@
     // its baseline even if Monaco was already attached before this route change.
     requestCodeRead("session-init");
     refreshMascotState();
+  }
+
+  // Reload/SPA remount recovery: if the editor buffer is still the last code
+  // from a stored session, continue that exact session (id, snapshots, verdicts)
+  // instead of creating an empty timeline.
+  async function tryResumeRecorderForCode(data) {
+    if (!resumeContext || !recorder || activeSlug !== resumeContext.slug) return false;
+    if (resumeContext.settled) return Boolean(resumeContext.resumedId);
+    // Wait for a real editor buffer before comparing; an undefined/empty early
+    // bridge event must not close resume before Monaco restores the saved code.
+    if (typeof data?.code !== "string") return false;
+
+    const slugAtStart = activeSlug;
+    const recorderAtStart = recorder;
+    let candidates = [];
+    try {
+      candidates = await resumeContext.loading;
+    } catch {
+      candidates = [];
+    }
+
+    // Navigation, erase, or another CODE_STATE cannot replace the recorder while
+    // this await is in flight; if it did, that newer flow owns the editor.
+    if (
+      recorder !== recorderAtStart ||
+      activeSlug !== slugAtStart ||
+      !recorder ||
+      resumeContext?.slug !== slugAtStart
+    ) {
+      return false;
+    }
+
+    const provisional = recorder.getSession();
+    if (provisional.snapshots.length > 0 || provisional.verdicts.length > 0) {
+      resumeContext.settled = true;
+      return false;
+    }
+
+    const marker = Math.max(erasedAt, Number(resumeContext.marker) || 0);
+    const candidate = SESSION.findResumableSession(candidates, {
+      slug: slugAtStart,
+      editorCode: data?.code,
+      erasedAt: marker,
+    });
+
+    if (!candidate) {
+      // Keep the load-time resume window open until the provisional recorder
+      // commits a snapshot/verdict. Monaco can emit an empty/template buffer
+      // before restoring the user's saved editor code.
+      return false;
+    }
+
+    try {
+      recorder.discard();
+    } catch {
+      // The provisional recorder has no committed state worth preserving.
+    }
+
+    const resumedRecorder = SESSION.createSessionRecorder({
+      problemSlug: slugAtStart,
+      language: candidate.language || data?.language || null,
+      diffLib: DIFF,
+      resumeSession: candidate,
+      onSessionUpdate: persistSession,
+    });
+    recorder = resumedRecorder;
+    resumeContext.resumedId = candidate.id;
+    resumeContext.settled = true;
+
+    const resumedSession = resumedRecorder.getSession();
+    console.log("[leetcode-bisect] session resumed", {
+      problemSlug: slugAtStart,
+      sessionId: resumedSession.id,
+      snapshots: resumedSession.snapshots.length,
+      verdicts: resumedSession.verdicts.length,
+    });
+    persistSession(resumedSession, null, null);
+    scheduleProblemContextCapture(slugAtStart);
+    refreshMascotState();
+    return true;
+  }
+
+  async function handleCodeState(data) {
+    if (suppressAutoStartAfterErase) {
+      // Ignore stale bridge replays; only fresh typing resumes recording.
+      if (data.reason !== "change") return;
+      suppressAutoStartAfterErase = false;
+    }
+
+    syncRoute(data.url);
+    if (!recorder || activeSlug == null) return;
+
+    await tryResumeRecorderForCode(data);
+
+    // A navigation/erase during the storage lookup may have torn down the recorder.
+    if (!recorder || activeSlug == null) return;
+    recorder.handleCodeUpdate(data.code, data.language, data.reason);
+  }
+
+  function enqueueCodeState(data) {
+    codeStateChain = codeStateChain
+      .then(() => handleCodeState(data))
+      .catch((err) =>
+        console.warn("[leetcode-bisect] CODE_STATE handling failed", err)
+      );
+    return codeStateChain;
   }
 
   function clearContextCaptureRetry() {
@@ -254,11 +430,15 @@
   }
 
   function endCurrentSession(reason) {
-    if (!recorder) return;
+    if (!recorder) {
+      resumeContext = null;
+      return;
+    }
     clearContextCaptureRetry();
     const ended = recorder.endSession(reason);
     recorder = null;
     activeSlug = null;
+    resumeContext = null;
     console.log("[leetcode-bisect] session ended", {
       problemSlug: ended.problemSlug,
       sessionId: ended.id,
@@ -321,7 +501,7 @@
     return suppressAutoStartAfterErase;
   }
 
-  function handleSubmissionStarted(data) {
+  async function handleSubmissionStarted(data) {
     if (!data) return;
     const startedAt = Number.isFinite(data.startedAt) ? data.startedAt : Date.now();
     if (ROUTER.isEventBeforeErase(startedAt, erasedAt)) return;
@@ -332,6 +512,10 @@
         return;
       }
     }
+
+    // Let the first CODE_STATE finish resume lookup so the submit boundary is
+    // captured on the resumed session rather than the provisional recorder.
+    await codeStateChain;
 
     const currentSlug =
       activeSlug || SELECTORS.extractProblemSlug(window.location.pathname);
@@ -371,6 +555,7 @@
     lastAcceptedTarget = { slug, session: completedSession, verdict: saved };
     recorder = null;
     activeSlug = null;
+    resumeContext = null;
     if (feedback) renderAcceptedFeedback(saved);
     mascotInfo = {
       checked: true,
@@ -406,6 +591,10 @@
 
   async function handleVerdictEvent(data) {
     if (isVerdictBeforeErase(data)) return;
+
+    // Resume lookup must settle before active/stored verdict routing decides
+    // which session id and snapshot boundary this verdict belongs to.
+    await codeStateChain;
 
     const normalized = VERDICT.normalizeVerdict(data.payload, {
       source: data.sourceType,
@@ -907,27 +1096,25 @@
     }
 
     const domContext = readProblemContext(slug);
-    const { promptText, validIndices } = ANALYZER.buildAnalysisPrompt({
+    const liveSession =
+      recorder && activeSlug === slug ? recorder.getSession() : null;
+    const currentCode =
+      liveSession && typeof liveSession.lastCode === "string"
+        ? liveSession.lastCode
+        : typeof target.session.lastCode === "string"
+          ? target.session.lastCode
+          : target.session.initialCode || "";
+    const promptInfo = ANALYZER.buildAnalysisPrompt({
       // DOM may be unmounted on /submissions/.../; fall back to context stored on the session.
       title: domContext.title || target.session.problemTitle || slug,
       statement: domContext.statement || target.session.problemStatement || "",
       session: target.session,
+      currentCode,
       failingVerdict: verdict,
       mode,
       excludeBugs: analysisSequence.excludedBugs.map((bug) => ({ ...bug })),
     });
-
-    if (validIndices.length === 0) {
-      renderPanel((panel) => {
-        const msg = document.createElement("p");
-        msg.textContent = "No edit snapshots recorded after the initial code yet.";
-        panel.appendChild(msg);
-      });
-      setMascotState("sad", { disabled: true, title: "No edit snapshots yet" });
-      finishAnalysis(token);
-      refreshMascotState();
-      return;
-    }
+    const { promptText, validIndices, predatesRecording } = promptInfo;
 
     let response;
     try {
@@ -999,6 +1186,54 @@
 
     const r = response.result;
     console.log("[leetcode-bisect] analysis", r);
+
+    if (predatesRecording) {
+      const record = ANALYZER.buildPredatesAnalysisRecord({
+        session: target.session,
+        verdict,
+        result: r,
+        mode,
+        timestamp: Date.now(),
+      });
+
+      setMascotState("happy", {
+        disabled: false,
+        title: "Bug predates edit recording",
+      });
+      renderPanel((panel) => {
+        const heading = document.createElement("p");
+        heading.style.cssText = "margin:0 0 6px;font-weight:700;";
+        heading.textContent = "Bug predates recording";
+        panel.appendChild(heading);
+
+        const note = document.createElement("p");
+        note.style.cssText =
+          "margin:0 0 8px;padding:8px;border-left:3px solid #f0b429;background:#2b2415;color:#fde68a;";
+        note.textContent =
+          "This bug was already present in the current code before edit recording began. The analysis below checks the current code directly against the failing case.";
+        panel.appendChild(note);
+
+        renderTextLine(panel, "Confidence", r.confidence);
+        renderTextLine(panel, "Why it is wrong", r.why_it_is_wrong);
+        renderTextLine(panel, "What to do instead", r.what_to_do_instead);
+        if (r.optimal_complexity) {
+          renderTextLine(panel, "Optimal approach", r.optimal_complexity);
+        }
+        if (response.fallbackFrom) {
+          const fallback = document.createElement("p");
+          fallback.style.cssText = "margin:4px 0;font-size:11px;color:#fcd34d;";
+          fallback.textContent = `${response.fallbackFrom} was busy, so this answer used ${response.model}.`;
+          panel.appendChild(fallback);
+        }
+        const coachingSlot = document.createElement("div");
+        coachingSlot.id = "lc-bisect-coaching";
+        panel.appendChild(coachingSlot);
+      });
+
+      finishAnalysis(token);
+      saveAnalysisAndCoach(record, token);
+      return;
+    }
 
     // Never loop: repeating the same bug (same snapshot, near-identical
     // explanation) means the model ignored the exclusion list.
@@ -1435,20 +1670,14 @@
     }
 
     if (data.type === "CODE_STATE") {
-      if (suppressAutoStartAfterErase) {
-        // Ignore stale bridge replays; only fresh typing resumes recording.
-        if (data.reason !== "change") return;
-        suppressAutoStartAfterErase = false;
-      }
-      syncRoute(data.url);
-      if (recorder) {
-        recorder.handleCodeUpdate(data.code, data.language, data.reason);
-      }
+      enqueueCodeState(data);
       return;
     }
 
     if (data.type === "SUBMISSION_STARTED") {
-      handleSubmissionStarted(data);
+      handleSubmissionStarted(data).catch((err) =>
+        console.warn("[leetcode-bisect] submission handling failed", err)
+      );
       return;
     }
 
@@ -1475,6 +1704,7 @@
       recorder = null;
     }
     activeSlug = null;
+    resumeContext = null;
     clearContextCaptureRetry();
 
     if (pendingPersistTimer !== null) {
