@@ -184,6 +184,11 @@ var LC_BISECT_STORAGE = (() => {
       while (only.snapshots.length > 0 && estimateBytes([only]) > maxBytes) {
         only.snapshots.shift();
       }
+      // lastCode is a resume-match cache; drop it before the initial code, which
+      // the analyzer still uses as its baseline.
+      if (estimateBytes([only]) > maxBytes && typeof only.lastCode === "string") {
+        only.lastCode = "";
+      }
       if (estimateBytes([only]) > maxBytes && typeof only.initialCode === "string") {
         only.initialCode = "";
       }

@@ -102,6 +102,24 @@ test("trims oldest snapshots if a single session exceeds maxBytes", () => {
   assert.ok(capped[0].snapshots.length < 10);
 });
 
+test("cap drops the resume-only lastCode before the analyzer initialCode", () => {
+  const code = "x".repeat(1000);
+  const session = {
+    id: "sess_code_cap",
+    problemSlug: "big-prob",
+    initialCode: code,
+    lastCode: code,
+    snapshots: [],
+    verdicts: [],
+  };
+
+  const capped = enforceProblemCap([session], 1500, 5);
+  assert.equal(capped.length, 1);
+  assert.equal(capped[0].lastCode, "");
+  assert.equal(capped[0].initialCode, code);
+  assert.ok(estimateBytes(capped) <= 1500);
+});
+
 test("appendAnalysis stores records under the analyses key, capped to the newest entries", async () => {
   const storageArea = createMockStorageArea();
   assert.deepEqual(await getAnalyses({ storageArea }), []);
