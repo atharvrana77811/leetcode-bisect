@@ -2,73 +2,435 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>LeetCode Bisect — Options</title>
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 560px; margin: 32px auto; padding: 0 16px; line-height: 1.5; }
-    label { display: block; font-weight: 600; margin-top: 16px; }
-    input, select { width: 100%; padding: 8px; margin-top: 6px; box-sizing: border-box; }
-    .actions { margin-top: 16px; display: flex; gap: 8px; }
-    button { padding: 8px 14px; cursor: pointer; }
-    .note { margin-top: 16px; font-size: 0.9rem; color: #555; }
-    #status { margin-top: 12px; font-weight: 600; }
+    :root {
+      --bg: #0a0f14;
+      --surface: #101820;
+      --surface-2: #0c141b;
+      --line: #1e2c38;
+      --line-strong: #2b3e4f;
+      --muted: #8fa1b3;
+      --text: #e6eef5;
+      --accent: #00d4aa;
+      --accent-soft: rgba(0, 212, 170, 0.12);
+      --warning: #ffa502;
+      --warning-soft: rgba(255, 165, 2, 0.12);
+      --danger: #ff5c6c;
+      --radius: 10px;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      background:
+        radial-gradient(900px 420px at 15% -10%, rgba(0, 212, 170, 0.08), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      margin: 0;
+      padding: 28px 20px 48px;
+      line-height: 1.55;
+    }
+
+    .wrap { max-width: 920px; margin: 0 auto; }
+
+    .eyebrow {
+      margin: 0 0 4px;
+      font-size: 0.75rem;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    h1 { font-size: 1.55rem; font-weight: 650; margin: 0 0 18px; letter-spacing: -0.02em; }
+    h2 { font-size: 1.05rem; font-weight: 650; margin: 0 0 12px; letter-spacing: -0.01em; }
+    h3 { font-size: 0.95rem; font-weight: 650; margin: 0 0 10px; }
+    p { margin: 0 0 10px; }
+
+    .note { color: var(--muted); font-size: 0.86rem; }
+    .note strong { color: var(--text); font-weight: 600; }
+
+    /* Tabs: always visible at the top so the dashboard is one click away */
+    .tabs {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      padding: 5px;
+      margin: 0 0 20px;
+      background: var(--surface-2);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+    }
+    .tab {
+      flex: 1 1 120px;
+      padding: 10px 16px;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+    }
+    .tab:hover { color: var(--text); background: rgba(255, 255, 255, 0.04); }
+    .tab[aria-selected="true"] {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: rgba(0, 212, 170, 0.35);
+    }
+    .tab:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    [hidden] { display: none !important; }
+
+    .panel { display: grid; gap: 16px; }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 18px;
+    }
+
+    label { display: block; font-weight: 600; font-size: 0.9rem; margin: 14px 0 0; }
+    label:first-child { margin-top: 0; }
+    input, select {
+      width: 100%;
+      padding: 10px 12px;
+      margin-top: 6px;
+      border: 1px solid var(--line-strong);
+      border-radius: 8px;
+      background: var(--surface-2);
+      color: var(--text);
+      font: inherit;
+      font-size: 0.95rem;
+    }
+    input::placeholder { color: #63788c; }
+
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 14px 0 0; }
+    button {
+      padding: 9px 14px;
+      border: 1px solid var(--line-strong);
+      border-radius: 8px;
+      background: var(--surface-2);
+      color: var(--text);
+      font: inherit;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    button:hover { background: #16222d; border-color: #3a5064; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #04221d; }
+    button.primary:hover { background: #22e3bd; }
+    button.danger { color: var(--danger); border-color: rgba(255, 92, 108, 0.4); background: rgba(255, 92, 108, 0.08); }
+    button.danger:hover { background: rgba(255, 92, 108, 0.16); }
+
+    #status { min-height: 1.3em; margin-top: 12px; font-weight: 600; font-size: 0.9rem; color: var(--accent); }
+
+    /* Analytics bars */
     .bar-row { margin: 10px 0; }
-    .bar-label { display: block; margin-bottom: 4px; }
-    .bar-track { background: #eeeeee; height: 12px; }
-    .bar-fill { height: 100%; background: #f0b429; }
+    .bar-head {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      align-items: baseline;
+      margin-bottom: 5px;
+      font-size: 0.86rem;
+      color: var(--muted);
+    }
+    .bar-head strong { color: var(--text); font-weight: 600; }
+    .bar-track { height: 8px; background: #1a2631; border-radius: 999px; overflow: hidden; }
+    .bar-fill { height: 100%; background: var(--accent); border-radius: inherit; }
+    .bar-fill.warn { background: var(--warning); }
+    .bar-fill.danger { background: var(--danger); }
+    .bar-fill.muted { background: #5c7388; }
+    .analytics-list { margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: 0.9rem; }
+    .analytics-list li { margin: 4px 0; }
+    .section-gap { margin-top: 18px; }
+
+    /* Dashboard */
+    .dash-top {
+      display: grid;
+      grid-template-columns: minmax(220px, 280px) 1fr;
+      gap: 18px;
+      align-items: stretch;
+    }
+    @media (max-width: 680px) {
+      .dash-top { grid-template-columns: 1fr; }
+    }
+    .globe-card { display: flex; flex-direction: column; align-items: center; justify-content: center; }
+    .globe-stage { position: relative; width: 220px; height: 220px; }
+    #globe-canvas { display: block; width: 220px; height: 220px; }
+    .globe-overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      text-align: center;
+    }
+    .globe-overlay strong {
+      font-size: 2.25rem;
+      line-height: 1;
+      font-weight: 700;
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+    }
+    .globe-overlay span {
+      margin-top: 6px;
+      font-size: 0.72rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .globe-caption { margin: 12px 0 0; text-align: center; max-width: 250px; }
+
+    .stat-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      align-content: stretch;
+    }
+    .stat {
+      background: var(--surface-2);
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      min-height: 92px;
+    }
+    .stat-label {
+      font-size: 0.72rem;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .stat-value {
+      font-size: 1.9rem;
+      line-height: 1.1;
+      font-weight: 700;
+      margin-top: 8px;
+      font-variant-numeric: tabular-nums;
+    }
+    .stat-value.accent { color: var(--accent); }
+    .stat-value.warn { color: var(--warning); }
+    .stat-value.danger { color: var(--danger); }
+    .stat-sub { margin-top: 4px; font-size: 0.76rem; color: var(--muted); }
+
+    .dash-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+    @media (max-width: 760px) {
+      .dash-grid { grid-template-columns: 1fr; }
+    }
+
+    .empty {
+      margin: 0;
+      padding: 14px;
+      border: 1px dashed var(--line-strong);
+      border-radius: 8px;
+      color: var(--muted);
+      font-size: 0.86rem;
+    }
+
+    .tips { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+    .tips li {
+      padding: 11px 13px;
+      border-left: 3px solid var(--accent);
+      background: var(--surface-2);
+      border-radius: 0 8px 8px 0;
+      font-size: 0.89rem;
+      color: var(--text);
+    }
+
+    .globe-legend {
+      display: flex;
+      gap: 14px;
+      justify-content: center;
+      margin-top: 10px;
+      font-size: 0.76rem;
+      color: var(--muted);
+    }
+    .legend-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      margin-right: 5px;
+      vertical-align: 1px;
+    }
+    .legend-dot.solved { background: var(--accent); }
+    .legend-dot.failing { background: var(--warning); }
+
+    .footer-note {
+      margin-top: 20px;
+      padding-top: 14px;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 0.8rem;
+    }
   </style>
 </head>
 <body>
-  <h2>LeetCode Bisect — Gemini API Settings</h2>
+  <div class="wrap">
+    <p class="eyebrow">LeetCode Bisect</p>
+    <h1>Settings &amp; Dashboard</h1>
 
-  <p class="note" style="margin-top: 0;">
-    <strong>Setup (2 minutes):</strong>
-    1) Open Google AI Studio → API keys → create a free key.
-    2) Paste it below → Save → Test key (or paste it directly into the cat panel on LeetCode for an instant auto-test).
-    3) Go to LeetCode, solve a problem. After a failed Run/Submit, click the cat near Submit.
-  </p>
+    <nav class="tabs" role="tablist" aria-label="Options sections">
+      <button class="tab" type="button" role="tab" id="tab-settings" data-tab="settings" aria-selected="true" aria-controls="panel-settings">Settings</button>
+      <button class="tab" type="button" role="tab" id="tab-analytics" data-tab="analytics" aria-selected="false" aria-controls="panel-analytics" tabindex="-1">Analytics</button>
+      <button class="tab" type="button" role="tab" id="tab-dashboard" data-tab="dashboard" aria-selected="false" aria-controls="panel-dashboard" tabindex="-1">Dashboard</button>
+    </nav>
 
-  <label for="apiKey">Gemini API Key (Google AI Studio)</label>
-  <input id="apiKey" type="password" placeholder="AIza... or AQ..." autocomplete="off" />
+    <section class="panel" id="panel-settings" role="tabpanel" aria-labelledby="tab-settings">
+      <div class="card">
+        <h2>Gemini API key</h2>
+        <p class="note">
+          <strong>Setup (2 minutes):</strong>
+          1) Open Google AI Studio → API keys → create a free key.
+          2) Paste it below → Save → Test key (or paste it into the cat panel on LeetCode for an instant auto-test).
+          3) Open a LeetCode problem. After a failed Run/Submit, click the cat near Submit.
+        </p>
 
-  <label for="model">Gemini Model</label>
-  <select id="modelPreset">
-    <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Default free-tier, fast)</option>
-    <option value="gemini-3.8-flash">gemini-3.8-flash (slower)</option>
-    <option value="custom">Custom model ID...</option>
-  </select>
-  <input id="customModel" type="text" placeholder="Enter custom Gemini model ID" style="display: none;" />
+        <label for="apiKey">Gemini API key (Google AI Studio)</label>
+        <input id="apiKey" type="password" placeholder="AIza... or AQ..." autocomplete="off" />
 
-  <div class="actions">
-    <button id="saveBtn" type="button">Save</button>
-    <button id="testBtn" type="button">Test Key</button>
-    <button id="clearBtn" type="button">Clear Key</button>
+        <label for="modelPreset">Gemini model</label>
+        <select id="modelPreset">
+          <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (default free tier, fast)</option>
+          <option value="gemini-3.8-flash">gemini-3.8-flash (slower)</option>
+          <option value="custom">Custom model ID...</option>
+        </select>
+        <input id="customModel" type="text" placeholder="Enter custom Gemini model ID" style="display: none;" />
+
+        <div class="actions">
+          <button class="primary" id="saveBtn" type="button">Save</button>
+          <button id="testBtn" type="button">Test key</button>
+          <button id="clearBtn" type="button">Clear key</button>
+        </div>
+        <div id="status" role="status" aria-live="polite"></div>
+      </div>
+
+      <div class="card">
+        <h2>Session data</h2>
+        <div class="actions" style="margin-top: 0;">
+          <button id="exportBtn" type="button">Export all sessions (JSON)</button>
+          <button id="shareExportBtn" type="button">Export shareable session</button>
+          <button class="danger" id="eraseBtn" type="button">Erase all my data</button>
+        </div>
+        <p class="note" style="margin-top: 12px; margin-bottom: 0;">
+          <strong>Export shareable session</strong> downloads your latest session with the problem statement removed (anonymized).
+          Your API key is never included in exports. On a shared or school computer, use <strong>Erase all my data</strong> when you finish — it deletes all recorded sessions and your saved API key from this browser.
+        </p>
+      </div>
+    </section>
+
+    <section class="panel" id="panel-analytics" role="tabpanel" aria-labelledby="tab-analytics" hidden>
+      <div class="card">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px;">
+          <h2 style="margin: 0;">My analytics</h2>
+          <button id="refreshStatsBtn" type="button">Refresh</button>
+        </div>
+        <div id="analytics"><p class="note">Loading analytics...</p></div>
+      </div>
+    </section>
+
+    <section class="panel" id="panel-dashboard" role="tabpanel" aria-labelledby="tab-dashboard" hidden>
+      <div class="card dash-top">
+        <div class="globe-card">
+          <div class="globe-stage">
+            <canvas id="globe-canvas" width="220" height="220" role="img" aria-label="Globe showing sessions tracked on this device"></canvas>
+            <div class="globe-overlay" aria-hidden="true">
+              <strong id="globe-count">0</strong>
+              <span>sessions</span>
+            </div>
+          </div>
+          <div class="globe-legend" aria-hidden="true">
+            <span><span class="legend-dot solved"></span>Solved</span>
+            <span><span class="legend-dot failing"></span>Failing</span>
+          </div>
+          <p class="note globe-caption">Sessions tracked on this device. No account, no server.</p>
+        </div>
+
+        <div class="stat-grid">
+          <div class="stat">
+            <span class="stat-label">Sessions tracked</span>
+            <span class="stat-value" id="dash-sessions">0</span>
+            <span class="stat-sub" id="dash-problems-sub">0 problems practiced</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Solved</span>
+            <span class="stat-value accent" id="dash-solved">0</span>
+            <span class="stat-sub" id="dash-solved-sub">0% success rate</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Failing sessions</span>
+            <span class="stat-value warn" id="dash-failing">0</span>
+            <span class="stat-sub" id="dash-failing-sub">0 failed runs on average</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Asked the cat</span>
+            <span class="stat-value" id="dash-cat">0</span>
+            <span class="stat-sub">cat explanations saved</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="dash-grid">
+        <div class="card">
+          <h3>How many errors before it clicked?</h3>
+          <p class="note">Failing sessions grouped by how many failed Run/Submit verdicts they had.</p>
+          <div id="error-buckets"></div>
+        </div>
+
+        <div class="card">
+          <h3>What usually goes wrong</h3>
+          <p class="note">Mistake steps the cat found most often, from your saved explanations.</p>
+          <div id="dashboard-mistakes"></div>
+        </div>
+
+        <div class="card">
+          <h3>Verdict breakdown</h3>
+          <p class="note">Every Run and Submit verdict recorded on this device.</p>
+          <div id="dashboard-verdicts"></div>
+        </div>
+
+        <div class="card">
+          <h3>Questions you fail most</h3>
+          <p class="note">Problems with the most failing sessions.</p>
+          <div id="dashboard-problems"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>What to try next</h3>
+        <ul class="tips" id="dashboard-tips"></ul>
+      </div>
+
+      <div class="actions">
+        <button id="refreshDashboardBtn" type="button">Refresh dashboard</button>
+      </div>
+    </section>
+
+    <p class="footer-note">
+      Privacy: your key is stored locally in Chrome extension storage. Your code and edit diffs are sent to the Gemini API only when you click <strong>"Where did I go wrong?"</strong>.
+      Dashboard data stays on this device; nothing is sent to any server. Export downloads your locally stored sessions as a JSON file; your API key is never included.
+    </p>
   </div>
-
-  <h2>Session Data</h2>
-  <div class="actions">
-    <button id="exportBtn" type="button">Export all sessions (JSON)</button>
-    <button id="shareExportBtn" type="button">Export shareable session</button>
-    <button id="eraseBtn" type="button">Erase all my data</button>
-  </div>
-  <p class="note">
-    <strong>Export shareable session</strong> downloads your latest session with the problem statement removed
-    (anonymized) so you can share a reproducible sample. Your API key is never included in exports.
-    On a shared/school computer: use <strong>Erase all my data</strong> when you finish — it deletes all recorded
-    sessions and your saved API key from this browser.
-  </p>
-
-  <h2>My Analytics</h2>
-  <div class="actions">
-    <button id="refreshStatsBtn" type="button">Refresh analytics</button>
-  </div>
-  <div id="analytics"><p class="note">Loading analytics...</p></div>
-
-  <div id="status" role="status"></div>
-
-  <p class="note">
-    Privacy: Your key is stored locally in Chrome extension storage. Your code and edit diffs are sent to the Gemini API only when you click <strong>"Where did I go wrong?"</strong>.
-    Export downloads your locally stored sessions as a JSON file on this device only; your API key is never included.
-  </p>
 
   <script src="analyzer.js"></script>
   <script src="storage.js"></script>

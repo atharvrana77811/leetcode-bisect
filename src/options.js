@@ -14,6 +14,7 @@ const exportBtn = document.getElementById("exportBtn");
 const shareExportBtn = document.getElementById("shareExportBtn");
 const eraseBtn = document.getElementById("eraseBtn");
 const refreshStatsBtn = document.getElementById("refreshStatsBtn");
+const refreshDashboardBtn = document.getElementById("refreshDashboardBtn");
 const analyticsEl = document.getElementById("analytics");
 const statusEl = document.getElementById("status");
 
@@ -37,6 +38,47 @@ function showStatus(msg) {
   statusEl.textContent = msg;
 }
 
+// ====================================================================
+// TABS
+// ====================================================================
+
+const tabButtons = Array.from(document.querySelectorAll(".tab"));
+const panels = {
+  settings: document.getElementById("panel-settings"),
+  analytics: document.getElementById("panel-analytics"),
+  dashboard: document.getElementById("panel-dashboard"),
+};
+
+function activateTab(name, moveFocus = false) {
+  tabButtons.forEach((tab) => {
+    const active = tab.dataset.tab === name;
+    tab.setAttribute("aria-selected", active ? "true" : "false");
+    tab.tabIndex = active ? 0 : -1;
+    if (active && moveFocus) tab.focus();
+  });
+  for (const [key, panel] of Object.entries(panels)) {
+    if (panel) panel.hidden = key !== name;
+  }
+}
+
+tabButtons.forEach((tab, index) => {
+  tab.addEventListener("click", () => activateTab(tab.dataset.tab));
+  tab.addEventListener("keydown", (event) => {
+    let nextIndex = null;
+    if (event.key === "ArrowRight") nextIndex = (index + 1) % tabButtons.length;
+    else if (event.key === "ArrowLeft") nextIndex = (index - 1 + tabButtons.length) % tabButtons.length;
+    else if (event.key === "Home") nextIndex = 0;
+    else if (event.key === "End") nextIndex = tabButtons.length - 1;
+    if (nextIndex === null) return;
+    event.preventDefault();
+    activateTab(tabButtons[nextIndex].dataset.tab, true);
+  });
+});
+
+// ====================================================================
+// ANALYTICS
+// ====================================================================
+
 function addAnalyticsLine(text) {
   const p = document.createElement("p");
   p.style.margin = "6px 0";
@@ -46,24 +88,28 @@ function addAnalyticsLine(text) {
 
 function addAnalyticsHeading(text) {
   const heading = document.createElement("h3");
-  heading.style.margin = "18px 0 6px";
+  heading.style.margin = "20px 0 8px";
   heading.textContent = text;
   analyticsEl.appendChild(heading);
 }
 
-function addAnalyticsBar(label, count, maxCount) {
+function addAnalyticsBar(label, count, maxCount, tone = "") {
   const row = document.createElement("div");
   row.className = "bar-row";
-  const labelEl = document.createElement("div");
-  labelEl.className = "bar-label";
-  labelEl.textContent = `${label} — ${count} time${count === 1 ? "" : "s"}`;
+  const head = document.createElement("div");
+  head.className = "bar-head";
+  const labelEl = document.createElement("span");
+  labelEl.textContent = label;
+  const valueEl = document.createElement("strong");
+  valueEl.textContent = `${count} time${count === 1 ? "" : "s"}`;
+  head.append(labelEl, valueEl);
   const track = document.createElement("div");
   track.className = "bar-track";
   const fill = document.createElement("div");
-  fill.className = "bar-fill";
+  fill.className = `bar-fill${tone ? ` ${tone}` : ""}`;
   fill.style.width = maxCount > 0 ? `${Math.max(4, Math.round((count / maxCount) * 100))}%` : "0%";
   track.appendChild(fill);
-  row.append(labelEl, track);
+  row.append(head, track);
   analyticsEl.appendChild(row);
 }
 
@@ -72,6 +118,12 @@ const PLAIN_VERDICT_LABELS = {
   "Runtime Error": "Code crashes while running",
   "Compile Error": "Code does not compile (spelling/syntax mistake)",
   "Time Limit Exceeded": "Too slow — ran out of time",
+  "Memory Limit Exceeded": "Used too much memory",
+  "Output Limit Exceeded": "Printed too much output",
+  "Presentation Error": "Output formatting is wrong",
+  "Internal Error": "LeetCode internal error",
+  "Exec Format Error": "Code failed to launch",
+  "Unknown Error": "Unknown run error",
   Accepted: "Correct answer",
 };
 
@@ -102,8 +154,12 @@ async function renderAnalytics() {
   const stats = LC_BISECT_STATS.computeStats(sessions, analyses);
 
   analyticsEl.innerHTML = "";
+  renderDashboard(sessions, analyses, stats);
+
   if (stats.totalSessions === 0 && stats.analyses.total === 0) {
-    addAnalyticsLine("Nothing here yet. Solve a problem on LeetCode first — your practice summary will appear here.");
+    addAnalyticsLine(
+      "Nothing here yet. Solve a problem on LeetCode first — your practice summary will appear here."
+    );
     return;
   }
 
@@ -121,7 +177,7 @@ async function renderAnalytics() {
   // One-line plain summary first, details below.
   const summary = document.createElement("p");
   summary.style.cssText =
-    "background:#fef9e7;border:1px solid #f0b429;border-radius:8px;padding:10px 12px;margin:8px 0";
+    "background:rgba(0,212,170,0.08);border:1px solid rgba(0,212,170,0.35);border-radius:8px;padding:10px 12px;margin:8px 0 14px";
   const summaryParts = [];
   const topMistake = stats.analyses.topMistakes[0];
   if (topMistake) {
@@ -153,7 +209,7 @@ async function renderAnalytics() {
   addAnalyticsLine(`You finished with a correct answer ${stats.solvedSessions} time(s).`);
   addAnalyticsLine(`Your code failed ${stats.failingSessions} time(s).`);
   addAnalyticsLine(
-    `On average, code failed after about ${stats.avgSnapshotsPerFailingSession} edits.`
+    `On average, code failed after about ${stats.avgSnapshotsPerFailingSession} snapshots.`
   );
 
   const verdictEntries = Object.entries(stats.verdictCounts).sort((a, b) => b[1] - a[1]);
@@ -178,11 +234,14 @@ async function renderAnalytics() {
 
   if (stats.mostFailedProblems.length > 0) {
     addAnalyticsHeading("Questions you fail most");
+    const list = document.createElement("ul");
+    list.className = "analytics-list";
     for (const entry of stats.mostFailedProblems) {
-      addAnalyticsLine(
-        `- ${displayName(entry.problemSlug)}: failed ${entry.failingSessions} time${entry.failingSessions === 1 ? "" : "s"}`
-      );
+      const item = document.createElement("li");
+      item.textContent = `${displayName(entry.problemSlug)} — failed ${entry.failingSessions} time${entry.failingSessions === 1 ? "" : "s"}`;
+      list.appendChild(item);
     }
+    analyticsEl.appendChild(list);
   }
 
   addAnalyticsHeading("Help from the cat");
@@ -191,7 +250,11 @@ async function renderAnalytics() {
     addAnalyticsLine("Mistake steps the cat found most often:");
     const maxMistakes = stats.analyses.topMistakes[0]?.count || 1;
     for (const entry of stats.analyses.topMistakes) {
-      addAnalyticsBar(PLAIN_MISTAKE_LABELS[entry.category] || entry.category, entry.count, maxMistakes);
+      addAnalyticsBar(
+        PLAIN_MISTAKE_LABELS[entry.category] || entry.category,
+        entry.count,
+        maxMistakes
+      );
     }
     addAnalyticsLine("Mistake steps are a simple estimate from the cat's words.");
   } else {
@@ -200,6 +263,355 @@ async function renderAnalytics() {
     );
   }
 }
+
+// ====================================================================
+// DASHBOARD
+// ====================================================================
+
+function isSolvedSession(session) {
+  if (session?.endReason === "accepted") return true;
+  const verdicts = Array.isArray(session?.verdicts) ? session.verdicts : [];
+  return verdicts.some((v) => v && v.verdict === "Accepted" && v.source === "submit");
+}
+
+function countFailingVerdicts(session) {
+  const verdicts = Array.isArray(session?.verdicts) ? session.verdicts : [];
+  return verdicts.filter(
+    (v) => v && typeof v.verdict === "string" && v.verdict !== "Accepted"
+  ).length;
+}
+
+function renderBarList(container, rows, emptyMessage, denominator = null) {
+  if (!container) return;
+  container.innerHTML = "";
+  if (!rows.some((row) => row.count > 0)) {
+    const empty = document.createElement("p");
+    empty.className = "empty";
+    empty.textContent = emptyMessage;
+    container.appendChild(empty);
+    return;
+  }
+  const maxCount = Math.max(1, ...rows.map((row) => row.count));
+  for (const row of rows) {
+    const wrap = document.createElement("div");
+    wrap.className = "bar-row";
+
+    const head = document.createElement("div");
+    head.className = "bar-head";
+    const label = document.createElement("span");
+    label.textContent = row.label;
+    const value = document.createElement("strong");
+    if (denominator && denominator > 0) {
+      const pct = Math.round((row.count / denominator) * 100);
+      value.textContent = `${row.count} (${pct}%)`;
+    } else {
+      value.textContent = String(row.count);
+    }
+    head.append(label, value);
+
+    const track = document.createElement("div");
+    track.className = "bar-track";
+    const fill = document.createElement("div");
+    fill.className = `bar-fill${row.tone ? ` ${row.tone}` : ""}`;
+    fill.style.width =
+      row.count > 0 ? `${Math.max(4, Math.round((row.count / maxCount) * 100))}%` : "0%";
+    track.appendChild(fill);
+
+    wrap.append(head, track);
+    container.appendChild(wrap);
+  }
+}
+
+const MISTAKE_TIPS = {
+  "off-by-one / bounds":
+    "Check loop bounds and array indexes against the smallest inputs (n = 0, 1, 2).",
+  "wrong condition":
+    "State the loop invariant, then test both sides of every <, <=, >, >= condition.",
+  "wrong variable / name":
+    "Rename variables by meaning and re-read the changed lines for a swapped index or name.",
+  "edge case / null":
+    "Run empty, single-element, and maximum-size inputs before submitting.",
+  "syntax / compile error":
+    "Run once after each edit so a spelling or syntax slip never reaches Submit.",
+  "other logic":
+    "After each failed run, re-read only the last edit and write one input that exposes it.",
+};
+
+function hashString(text) {
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+function drawGlobe(canvas, sessions) {
+  if (!canvas || !canvas.getContext) return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+
+  const size = 220;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.round(size * dpr);
+  canvas.height = Math.round(size * dpr);
+  canvas.style.width = `${size}px`;
+  canvas.style.height = `${size}px`;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  const cx = size / 2;
+  const cy = size / 2;
+  const r = 88;
+
+  ctx.clearRect(0, 0, size, size);
+
+  // Soft halo around the sphere.
+  const halo = ctx.createRadialGradient(cx, cy, r * 0.55, cx, cy, r * 1.24);
+  halo.addColorStop(0, "rgba(0, 212, 170, 0.16)");
+  halo.addColorStop(0.55, "rgba(0, 212, 170, 0.05)");
+  halo.addColorStop(1, "rgba(0, 212, 170, 0)");
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 1.24, 0, Math.PI * 2);
+  ctx.fillStyle = halo;
+  ctx.fill();
+
+  // Sphere body.
+  const sphere = ctx.createRadialGradient(cx - r * 0.35, cy - r * 0.4, r * 0.1, cx, cy, r);
+  sphere.addColorStop(0, "#17252f");
+  sphere.addColorStop(0.65, "#0c161e");
+  sphere.addColorStop(1, "#080d12");
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fillStyle = sphere;
+  ctx.fill();
+
+  // Grid inside the sphere.
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.clip();
+  ctx.strokeStyle = "rgba(0, 212, 170, 0.15)";
+  ctx.lineWidth = 1;
+
+  // Meridians.
+  for (let i = 1; i < 6; i += 1) {
+    const rx = r * Math.sin((i * Math.PI) / 6);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, r, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Parallels.
+  for (const latDeg of [-60, -30, 0, 30, 60]) {
+    const lat = (latDeg * Math.PI) / 180;
+    const y = cy - Math.sin(lat) * r;
+    const rx = Math.cos(lat) * r;
+    const ry = Math.max(2, rx * 0.16);
+    ctx.beginPath();
+    ctx.ellipse(cx, y, rx, ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // One marker per session, placed deterministically so the globe is stable.
+  const maxDots = 80;
+  const step = Math.max(1, Math.ceil(sessions.length / maxDots));
+  const drawn = sessions.filter((_, index) => index % step === 0).slice(0, maxDots);
+  for (let i = 0; i < drawn.length; i += 1) {
+    const session = drawn[i];
+    const key = `${session?.id || ""}:${session?.problemSlug || ""}:${session?.startedAt || i}`;
+    const seed = hashString(key);
+    const u = (seed & 0xffff) / 0xffff;
+    const v = (seed >>> 16) / 0xffff;
+    const lon = (u - 0.5) * Math.PI * 1.5;
+    const lat = (v - 0.5) * Math.PI * 0.95;
+    const x = cx + r * 0.84 * Math.cos(lat) * Math.sin(lon);
+    const y = cy - r * 0.84 * Math.sin(lat);
+
+    let color = "0, 212, 170";
+    if (countFailingVerdicts(session) > 0 && !isSolvedSession(session)) {
+      color = "255, 165, 2";
+    }
+
+    ctx.beginPath();
+    ctx.arc(x, y, 5.5, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(${color}, 0.16)`;
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(x, y, 2.4, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(${color}, 0.95)`;
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Rim.
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.strokeStyle = "rgba(0, 212, 170, 0.38)";
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+}
+
+function buildDashboardTips(stats, buckets, failingTotal) {
+  const tips = [];
+
+  if (stats.totalSessions === 0) {
+    tips.push(
+      "Solve a problem on LeetCode first. Every Run or Submit creates a snapshot you can review here."
+    );
+    return tips;
+  }
+
+  if (failingTotal === 0) {
+    tips.push(
+      "No failed runs recorded yet. When a run does fail, click the cat near Submit to see which edit introduced the bug."
+    );
+  }
+  if (failingTotal > 0 && stats.analyses.total === 0) {
+    tips.push(
+      "You have failing sessions but no cat explanations yet. Click the cat after a failed Run or Submit to turn them into mistake patterns."
+    );
+  }
+
+  const topMistake = stats.analyses.topMistakes[0];
+  if (topMistake && MISTAKE_TIPS[topMistake.category]) {
+    tips.push(
+      `Most common pattern (${topMistake.count}×): ${MISTAKE_TIPS[topMistake.category]}`
+    );
+  }
+
+  if (failingTotal > 0 && buckets.many >= Math.ceil(failingTotal / 2)) {
+    tips.push(
+      "Half or more of your failing sessions needed 6+ failed runs. Stop after the second failure and ask the cat before editing again."
+    );
+  } else if (failingTotal > 0 && buckets.one >= buckets.mid + buckets.many) {
+    tips.push(
+      "Most failing sessions fail on a single run — your final fix is usually right, so review the last edit before the next submission."
+    );
+  }
+
+  if (stats.analyses.total > 0) {
+    tips.push(
+      `You have asked the cat ${stats.analyses.total} time${stats.analyses.total === 1 ? "" : "s"} so far. Its answers are counted in the mistake breakdown above.`
+    );
+  }
+
+  if (tips.length === 0) {
+    tips.push("Keep solving — patterns will show up here after a few sessions.");
+  }
+  return tips.slice(0, 4);
+}
+
+function renderDashboard(sessionsData, analyses, stats) {
+  if (typeof LC_BISECT_STATS === "undefined") return;
+
+  const sessions = LC_BISECT_STATS.flattenSessions(sessionsData);
+  const titleBySlug = {};
+  for (const session of sessions) {
+    if (session?.problemSlug && session?.problemTitle && !titleBySlug[session.problemSlug]) {
+      titleBySlug[session.problemSlug] = session.problemTitle;
+    }
+  }
+  const displayName = (slug) => titleBySlug[slug] || slug;
+
+  const buckets = { one: 0, mid: 0, many: 0 };
+  for (const session of sessions) {
+    const failedRuns = countFailingVerdicts(session);
+    if (failedRuns === 0) continue;
+    if (failedRuns === 1) buckets.one += 1;
+    else if (failedRuns <= 5) buckets.mid += 1;
+    else buckets.many += 1;
+  }
+  const failingTotal = buckets.one + buckets.mid + buckets.many;
+
+  const setText = (id, value) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = String(value);
+  };
+
+  setText("globe-count", stats.totalSessions);
+  setText("dash-sessions", stats.totalSessions);
+  setText(
+    "dash-problems-sub",
+    `${stats.problemsAttempted} problem${stats.problemsAttempted === 1 ? "" : "s"} practiced`
+  );
+  setText("dash-solved", stats.solvedSessions);
+  setText("dash-solved-sub", `${stats.successRate}% success rate`);
+  setText("dash-failing", stats.failingSessions);
+  setText(
+    "dash-failing-sub",
+    `${stats.avgSnapshotsPerFailingSession} snapshots per failing session`
+  );
+  setText("dash-cat", stats.analyses.total);
+
+  const globe = document.getElementById("globe-canvas");
+  if (globe) {
+    globe.setAttribute(
+      "aria-label",
+      `Globe showing ${stats.totalSessions} session${stats.totalSessions === 1 ? "" : "s"} tracked on this device`
+    );
+    drawGlobe(globe, sessions);
+  }
+
+  renderBarList(
+    document.getElementById("error-buckets"),
+    [
+      { label: "Just 1 error", count: buckets.one, tone: "" },
+      { label: "2–5 errors", count: buckets.mid, tone: "warn" },
+      { label: "6+ errors", count: buckets.many, tone: "danger" },
+    ],
+    "No failing sessions yet. After a failed run, the error count will appear here.",
+    failingTotal
+  );
+
+  const topMistakes = stats.analyses.topMistakes || [];
+  renderBarList(
+    document.getElementById("dashboard-mistakes"),
+    topMistakes.map((entry) => ({
+      label: PLAIN_MISTAKE_LABELS[entry.category] || entry.category,
+      count: entry.count,
+      tone: "warn",
+    })),
+    "No cat explanations saved yet. Ask the cat after a failed run to see your mistake patterns."
+  );
+
+  const verdictRows = Object.entries(stats.verdictCounts || {})
+    .sort((a, b) => b[1] - a[1])
+    .map(([label, count]) => ({
+      label: PLAIN_VERDICT_LABELS[label] || label,
+      count,
+      tone: label === "Accepted" ? "" : "danger",
+    }));
+  renderBarList(
+    document.getElementById("dashboard-verdicts"),
+    verdictRows,
+    "No verdicts recorded yet. Run or submit a solution on LeetCode to get started."
+  );
+
+  renderBarList(
+    document.getElementById("dashboard-problems"),
+    (stats.mostFailedProblems || []).map((entry) => ({
+      label: displayName(entry.problemSlug),
+      count: entry.failingSessions,
+      tone: "warn",
+    })),
+    "No failed problems yet."
+  );
+
+  const tipsEl = document.getElementById("dashboard-tips");
+  if (tipsEl) {
+    tipsEl.innerHTML = "";
+    for (const tip of buildDashboardTips(stats, buckets, failingTotal)) {
+      const item = document.createElement("li");
+      item.textContent = tip;
+      tipsEl.appendChild(item);
+    }
+  }
+}
+
+// ====================================================================
+// SETTINGS
+// ====================================================================
 
 async function loadSettings() {
   const data = await chrome.storage.local.get([KEY_STORAGE, MODEL_STORAGE]);
@@ -264,8 +676,7 @@ async function requestKeyTest(model, apiKey) {
   } catch {
     data = null;
   }
-  const message =
-    data?.error?.message || response.statusText || `HTTP ${response.status}`;
+  const message = data?.error?.message || response.statusText || `HTTP ${response.status}`;
   const transient =
     typeof LC_BISECT_ANALYZER !== "undefined"
       ? LC_BISECT_ANALYZER.isTransientGeminiFailure(response.status, data)
@@ -307,9 +718,7 @@ async function testKeyWithFallback(apiKey, model) {
 testBtn.addEventListener("click", async () => {
   try {
     const typedKey = apiKeyInput.value.trim();
-    const stored = typedKey
-      ? null
-      : await chrome.storage.local.get(KEY_STORAGE);
+    const stored = typedKey ? null : await chrome.storage.local.get(KEY_STORAGE);
     const apiKey = typedKey || (stored?.[KEY_STORAGE] || "").trim();
     if (!apiKey) {
       showStatus("No API key yet. Paste your key above, then Save and Test.");
@@ -432,9 +841,7 @@ async function eraseLocallyFallback() {
   await chrome.storage.local.remove([...problemKeys, KEY_STORAGE, ANALYSES_KEY]);
   if (chrome.storage.session?.get) {
     const sessionAll = await chrome.storage.session.get(null);
-    const cacheKeys = Object.keys(sessionAll || {}).filter((k) =>
-      k.startsWith(cachePrefix)
-    );
+    const cacheKeys = Object.keys(sessionAll || {}).filter((k) => k.startsWith(cachePrefix));
     if (cacheKeys.length > 0) await chrome.storage.session.remove(cacheKeys);
   }
   await chrome.storage.local.set({ lc_bisect_erased_at: Date.now() });
@@ -472,11 +879,14 @@ eraseBtn.addEventListener("click", async () => {
   }
 });
 
-refreshStatsBtn.addEventListener("click", () => {
-  renderAnalytics().catch((err) => showStatus(`Analytics failed: ${err.message}`));
-});
+function refreshAll() {
+  renderAnalytics().catch((err) => {
+    analyticsEl.textContent = `Analytics failed: ${err.message}`;
+  });
+}
 
-loadSettings();
-renderAnalytics().catch((err) => {
-  analyticsEl.textContent = `Analytics failed: ${err.message}`;
-});
+refreshStatsBtn.addEventListener("click", refreshAll);
+if (refreshDashboardBtn) refreshDashboardBtn.addEventListener("click", refreshAll);
+
+loadSettings().catch((err) => showStatus(`Settings failed: ${err.message}`));
+refreshAll();
