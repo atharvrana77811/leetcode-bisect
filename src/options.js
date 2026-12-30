@@ -93,24 +93,150 @@ function addAnalyticsHeading(text) {
   analyticsEl.appendChild(heading);
 }
 
-function addAnalyticsBar(label, count, maxCount, tone = "") {
-  const row = document.createElement("div");
-  row.className = "bar-row";
-  const head = document.createElement("div");
-  head.className = "bar-head";
-  const labelEl = document.createElement("span");
-  labelEl.textContent = label;
-  const valueEl = document.createElement("strong");
-  valueEl.textContent = `${count} time${count === 1 ? "" : "s"}`;
-  head.append(labelEl, valueEl);
-  const track = document.createElement("div");
-  track.className = "bar-track";
-  const fill = document.createElement("div");
-  fill.className = `bar-fill${tone ? ` ${tone}` : ""}`;
-  fill.style.width = maxCount > 0 ? `${Math.max(4, Math.round((count / maxCount) * 100))}%` : "0%";
-  track.appendChild(fill);
-  row.append(head, track);
-  analyticsEl.appendChild(row);
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+const PIE_COLORS = [
+  "#00d4aa",
+  "#ffa502",
+  "#ff5c6c",
+  "#4da3ff",
+  "#a78bfa",
+  "#f472b6",
+  "#5eead4",
+  "#facc15",
+  "#94a3b8",
+  "#fb923c",
+];
+
+const VERDICT_COLORS = {
+  Accepted: "#00d4aa",
+  "Wrong Answer": "#ff5c6c",
+  "Runtime Error": "#4da3ff",
+  "Compile Error": "#a78bfa",
+  "Time Limit Exceeded": "#ffa502",
+  "Memory Limit Exceeded": "#f472b6",
+  "Output Limit Exceeded": "#facc15",
+};
+
+const BUCKET_COLORS = {
+  "0": "#00d4aa",
+  "1-2": "#4da3ff",
+  "3-5": "#ffa502",
+  "6+": "#ff5c6c",
+  unknown: "#94a3b8",
+};
+
+function createSvgElement(tag, attributes) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [name, value] of Object.entries(attributes || {})) {
+    el.setAttribute(name, String(value));
+  }
+  return el;
+}
+
+function addAnalyticsPieChart(container, title, rows, centerLabel) {
+  const visibleRows = (rows || []).filter((row) => row && row.count > 0);
+  if (visibleRows.length === 0) return;
+
+  const total = visibleRows.reduce((sum, row) => sum + row.count, 0);
+  const card = document.createElement("section");
+  card.className = "pie-card";
+
+  const heading = document.createElement("h3");
+  heading.textContent = title;
+  card.appendChild(heading);
+
+  const wrap = document.createElement("div");
+  wrap.className = "pie-wrap";
+
+  const figure = document.createElement("div");
+  figure.className = "pie-figure";
+
+  const summary = visibleRows
+    .map((row) => `${row.label}: ${row.count} (${Math.round((row.count / total) * 100)}%)`)
+    .join("; ");
+  const svg = createSvgElement("svg", {
+    viewBox: "0 0 120 120",
+    class: "pie-svg",
+    role: "img",
+    "aria-label": `${title} — ${summary}`,
+  });
+
+  // Base track behind the slices.
+  svg.appendChild(
+    createSvgElement("circle", {
+      cx: 60,
+      cy: 60,
+      r: 42,
+      fill: "none",
+      stroke: "#1a2631",
+      "stroke-width": 18,
+    })
+  );
+
+  const radius = 42;
+  const circumference = 2 * Math.PI * radius;
+  let offset = 0;
+
+  visibleRows.forEach((row, index) => {
+    const segment = (row.count / total) * circumference;
+    const color = row.color || PIE_COLORS[index % PIE_COLORS.length];
+    const pct = Math.round((row.count / total) * 100);
+    const visible = visibleRows.length > 1 ? Math.max(0.5, segment - 1.5) : circumference;
+
+    const slice = createSvgElement("circle", {
+      cx: 60,
+      cy: 60,
+      r: radius,
+      fill: "none",
+      stroke: color,
+      "stroke-width": 18,
+      "stroke-dasharray": `${visible} ${Math.max(0, circumference - visible)}`,
+      "stroke-dashoffset": -offset,
+      transform: "rotate(-90 60 60)",
+      class: "pie-slice",
+    });
+    const titleEl = createSvgElement("title");
+    titleEl.textContent = `${row.label}: ${row.count} (${pct}%)`;
+    slice.appendChild(titleEl);
+    svg.appendChild(slice);
+    offset += segment;
+  });
+
+  const center = document.createElement("div");
+  center.className = "pie-center";
+  center.setAttribute("aria-hidden", "true");
+  const totalEl = document.createElement("strong");
+  totalEl.textContent = String(total);
+  const centerSub = document.createElement("span");
+  centerSub.textContent = centerLabel || "total";
+  center.append(totalEl, centerSub);
+
+  figure.append(svg, center);
+
+  const legend = document.createElement("ul");
+  legend.className = "pie-legend";
+  visibleRows.forEach((row, index) => {
+    const color = row.color || PIE_COLORS[index % PIE_COLORS.length];
+    const pct = Math.round((row.count / total) * 100);
+    const item = document.createElement("li");
+    item.title = `${row.label}: ${row.count} (${pct}%)`;
+    const dot = document.createElement("span");
+    dot.className = "pie-dot";
+    dot.style.background = color;
+    const name = document.createElement("span");
+    name.className = "pie-name";
+    name.textContent = row.label;
+    const value = document.createElement("span");
+    value.className = "pie-val";
+    value.textContent = `${row.count} · ${pct}%`;
+    item.append(dot, name, value);
+    legend.appendChild(item);
+  });
+
+  wrap.append(figure, legend);
+  card.appendChild(wrap);
+  container.appendChild(card);
 }
 
 const PLAIN_VERDICT_LABELS = {
@@ -212,25 +338,53 @@ async function renderAnalytics() {
     `On average, code failed after about ${stats.avgSnapshotsPerFailingSession} snapshots.`
   );
 
+  const pieGrid = document.createElement("div");
+  pieGrid.className = "pie-grid";
+
   const verdictEntries = Object.entries(stats.verdictCounts).sort((a, b) => b[1] - a[1]);
   if (verdictEntries.length > 0) {
-    addAnalyticsHeading("What usually goes wrong when you run/submit?");
-    const maxVerdicts = verdictEntries[0][1];
-    for (const [label, count] of verdictEntries) {
-      addAnalyticsBar(PLAIN_VERDICT_LABELS[label] || label, count, maxVerdicts);
-    }
+    addAnalyticsPieChart(
+      pieGrid,
+      "What usually goes wrong when you run/submit?",
+      verdictEntries.map(([label, count], index) => ({
+        label: PLAIN_VERDICT_LABELS[label] || label,
+        count,
+        color: VERDICT_COLORS[label] || PIE_COLORS[index % PIE_COLORS.length],
+      })),
+      "verdicts"
+    );
   }
 
   const histogramEntries = Object.entries(stats.firstFailureHistogram).filter(
     ([, count]) => count > 0
   );
   if (histogramEntries.length > 0) {
-    addAnalyticsHeading("When does your code usually break?");
-    const maxHistogram = Math.max(1, ...histogramEntries.map(([, count]) => count));
-    for (const [bucket, count] of histogramEntries) {
-      addAnalyticsBar(PLAIN_BUCKET_LABELS[bucket] || bucket, count, maxHistogram);
-    }
+    addAnalyticsPieChart(
+      pieGrid,
+      "When does your code usually break?",
+      histogramEntries.map(([bucket, count], index) => ({
+        label: PLAIN_BUCKET_LABELS[bucket] || bucket,
+        count,
+        color: BUCKET_COLORS[bucket] || PIE_COLORS[index % PIE_COLORS.length],
+      })),
+      "failures"
+    );
   }
+
+  if (stats.analyses.total > 0 && stats.analyses.topMistakes.length > 0) {
+    addAnalyticsPieChart(
+      pieGrid,
+      "Mistake steps the cat found most often",
+      stats.analyses.topMistakes.map((entry, index) => ({
+        label: PLAIN_MISTAKE_LABELS[entry.category] || entry.category,
+        count: entry.count,
+        color: PIE_COLORS[index % PIE_COLORS.length],
+      })),
+      "answers"
+    );
+  }
+
+  if (pieGrid.childElementCount > 0) analyticsEl.appendChild(pieGrid);
 
   if (stats.mostFailedProblems.length > 0) {
     addAnalyticsHeading("Questions you fail most");
@@ -247,15 +401,6 @@ async function renderAnalytics() {
   addAnalyticsHeading("Help from the cat");
   if (stats.analyses.total > 0) {
     addAnalyticsLine(`You asked the cat for help ${stats.analyses.total} time(s).`);
-    addAnalyticsLine("Mistake steps the cat found most often:");
-    const maxMistakes = stats.analyses.topMistakes[0]?.count || 1;
-    for (const entry of stats.analyses.topMistakes) {
-      addAnalyticsBar(
-        PLAIN_MISTAKE_LABELS[entry.category] || entry.category,
-        entry.count,
-        maxMistakes
-      );
-    }
     addAnalyticsLine("Mistake steps are a simple estimate from the cat's words.");
   } else {
     addAnalyticsLine(

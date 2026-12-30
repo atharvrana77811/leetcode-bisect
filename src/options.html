@@ -155,6 +155,75 @@
     .analytics-list li { margin: 4px 0; }
     .section-gap { margin-top: 18px; }
 
+    /* Analytics pie charts */
+    .pie-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 14px;
+      margin: 16px 0 6px;
+    }
+    .pie-card {
+      background: var(--surface-2);
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      padding: 14px;
+    }
+    .pie-card h3 { margin: 0 0 12px; font-size: 0.92rem; }
+    .pie-wrap { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+    .pie-figure { position: relative; width: 138px; height: 138px; flex: 0 0 auto; }
+    .pie-svg { display: block; width: 138px; height: 138px; }
+    .pie-slice { transition: opacity 0.15s; cursor: default; }
+    .pie-slice:hover { opacity: 0.78; }
+    .pie-center {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      text-align: center;
+    }
+    .pie-center strong {
+      font-size: 1.45rem;
+      line-height: 1.05;
+      font-weight: 700;
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+    }
+    .pie-center span {
+      margin-top: 2px;
+      font-size: 0.65rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .pie-legend {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      flex: 1 1 130px;
+      min-width: 0;
+      display: grid;
+      gap: 7px;
+    }
+    .pie-legend li {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+    .pie-dot { width: 9px; height: 9px; border-radius: 2px; flex: 0 0 auto; }
+    .pie-legend .pie-name {
+      flex: 1 1 auto;
+      min-width: 0;
+      color: var(--text);
+      overflow-wrap: anywhere;
+    }
+    .pie-legend .pie-val { flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
     /* Dashboard */
     .dash-head {
       display: flex;
